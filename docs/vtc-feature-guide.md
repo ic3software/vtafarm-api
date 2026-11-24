@@ -22,6 +22,9 @@ page covers what to add and where, on the farm.
 - [11. Settings with working defaults](#11-settings-with-working-defaults)
 - [12. Things not to add on the farm](#12-things-not-to-add-on-the-farm)
 - [13. Troubleshooting](#13-troubleshooting)
+- [14. Room files in an S3 bucket](#14-room-files-in-an-s3-bucket)
+- [15. A ballot box for elections](#15-a-ballot-box-for-elections)
+- [16. To do](#16-to-do)
 
 ---
 
@@ -78,9 +81,9 @@ That is the reason to make the changes in section 4 once, together.
 | Feature | Add to `config.toml` | Also needed |
 | --- | --- | --- |
 | Community data rooms | `[rooms.community]` | VTA entry (section 5); a step-up factor for the administrator |
-| Files in rooms | `[rooms.files]` | room on the volume, or a bigger volume |
+| Files in rooms | `[rooms.files]` | room on the volume, a bigger volume, or an S3 bucket (section 14) |
 | Groups | `[groups]` | VTA entry with `sign-document` (section 5) |
-| Elections, and board ideas put to a vote | `[[voting.trusted_ballot_boxes]]` | a ballot box service somewhere (section 6) |
+| Elections, and board ideas put to a vote | `[[voting.trusted_ballot_boxes]]` | a ballot box service (section 15) |
 | Your own landing page | `[website] landing_dir` | files on the volume first (section 8) |
 | City and country shown at wallet sign-in | `[geoip] database` | a database file on the volume |
 | Git namespaces through a bridge | `[git_ns] bridges` | a bridge DID |
@@ -121,7 +124,7 @@ storage_capacity_bytes = 104857600      # 100 MiB; see the volume note below
 context      = "<vtc_name>"
 webvh_server = "dids"
 
-# ── Elections (only once you have a ballot box; see section 6) ──────────
+# ── Elections (only once you have a ballot box; see section 15) ─────────
 # [[voting.trusted_ballot_boxes]]
 # did           = "did:webvh:…"
 # operator      = "Who runs the ballot box"
@@ -219,8 +222,7 @@ The VTC is the registrar. Ballots go to a separate **ballot box** service
 (`vti-voting-service`), which the farm does not run for you. You need one of:
 
 - a ballot box someone else operates, whose DID they give you, or
-- your own, on a host outside the session (VTI `docs/07-voting/README.md`). Its identity
-  can be minted by the session's VTA.
+- your own, on a host outside the session. Section 15 is the procedure.
 
 Then add the `[[voting.trusted_ballot_boxes]]` entry from section 4 and apply. `operator`
 and `same_operator` are shown to every voter before they vote, so state them truthfully:
@@ -392,7 +394,268 @@ inside `[rooms.files]`, and the session and size limits in `[oid4vp]`.
 | *holds no step-up factor* | the administrator has no passkey or approver device, or a DID host was unreachable during the check | enroll a factor; check the session's `dids` component and retry |
 | *Room files are off* still shown | `[rooms.files]` did not land, or the change rolled back | reopen the editor; it shows the live file |
 | Uploads fail with a storage error | the volume is full | grow the claim or lower `storage_capacity_bytes` |
-| No ballot box offered when creating an election | `[[voting.trusted_ballot_boxes]]` is missing | section 6 |
+| No ballot box offered when creating an election | `[[voting.trusted_ballot_boxes]]` is missing | section 15 |
 | Election stays `pendingRegistration` | the ballot box is unreachable or does not allow this community | check the ballot box's allowed communities and its health |
 | Logo not shown | an old **Logo URL** on another host and no stored logo | upload the logo in the **Logo** card |
 | Landing page edit not showing | browser cache, or the file went to a different path | reload; list the directory with `kubectl exec … -- ls -la /work/vtc/landing` |
+
+## 14. Room files in an S3 bucket
+
+The volume is small. For anything beyond light use, send room files to an S3-compatible
+bucket (AWS S3, Cloudflare R2, Backblaze B2, MinIO). The session's VTA holds the bucket's
+key and signs one short-lived request per file. The VTC never holds a storage credential,
+and file bytes go straight between the member and the bucket.
+
+Status of this section: the steps are taken from VTI's `external-accounts.md`,
+`room-storage.md` and `data-rooms-quickstart.md` §10, which ran against a local test
+bucket. **None of it has been run on a farm session.** Items marked *test* are the ones
+most likely to need adjusting.
+
+**Before you start:** sections 4 and 5 done (`[rooms.files]` must be present; the bucket
+replaces where files go, not the switch that allows them), a bucket, and the right to
+create an access key for it.
+
+### Step 1: let the VTC use external accounts
+
+Add `external-auth-use` to the VTC's entry at the VTA. `--capabilities` replaces the
+list, so restate all of it:
+
+```bash
+pnm -v <slug> acl update "$VTC" --contexts <vtc_name> \
+    --capabilities key-mint,credential-write,vault-write,room-open,sign-document,external-auth-use
+```
+
+### Step 2: the account at the VTA
+
+```bash
+# The account. Settings never carry the secret.
+# AWS S3: leave out "endpoint" and "pathStyle" and use the real region.
+# R2, B2, MinIO: keep "endpoint", and "pathStyle" where the store needs it.
+pnm -v <slug> external create rooms-bucket --context <vtc_name> --label "Rooms bucket" \
+    --settings '{"model":"s3-static-presign","endpoint":"https://<acct>.r2.cloudflarestorage.com",
+                 "region":"auto","bucket":"<bucket>","pathStyle":true,"accessKeyId":"<key id>"}'
+
+# Who may use it and how far. Do this before the secret.
+pnm -v <slug> external bind rooms-bucket --context <vtc_name> --consumer "$VTC" \
+    --prefix rooms/ --action put --action get --action delete --max-ttl 900 --rate 120
+
+# Prints what to set up at the provider: the access key's policy, a CORS rule
+# and a lifecycle rule.
+pnm -v <slug> external setup rooms-bucket --context <vtc_name>
+```
+
+At the provider, create an access key holding exactly the printed policy, and apply the
+printed lifecycle rule and CORS rule. In the CORS rule set `AllowedOrigins` to the
+address members load the portal from, `https://vtc-<name>.<zone>`. Without it, uploads
+from a browser fail while `pnm` uploads work.
+
+```bash
+# The secret half: typed without echo, sealed, never shown again.
+pnm -v <slug> external secret-set rooms-bucket --context <vtc_name>
+
+# Prove it. Expect "ok": true and "complete": true.
+pnm -v <slug> external probe rooms-bucket --context <vtc_name>
+```
+
+- *test:* that the probe completes. The quickstart notes the probe stops early with
+  `complete: false` unless `probePrefix` is set in the settings before anything is bound.
+  If that happens, add `"probePrefix":"probe/"` to the settings and probe again.
+- *test:* that the farm's VTA image serves `external/*`. The code is compiled into every
+  `vta-service` build, so it should.
+
+### Step 3: the storage configuration in the console
+
+Console → **Data rooms** → **Storage** → **New storage**. Choose `s3` with a VTA account
+and enter the context `<vtc_name>`, the account `rooms-bucket`, the bucket, the region,
+and the endpoint and path-style setting if you used them in step 2. Approve the step-up.
+In single-administrator mode it applies at once. The VTC probes the bucket through the
+VTA; the configuration's page should show the last probe as successful.
+
+### Step 4: point rooms at it
+
+On a room's page, set its storage to the new configuration (step-up again). New uploads
+go to the bucket. Files already in the room stay where they are until you use **Move
+existing files**, which copies them in the background.
+
+- *test:* whether a newly created room can start on the bucket, or always starts on the
+  local default and has to be reassigned. The docs say a room gets the default `local`
+  configuration on first open or first upload. I found no setting for a different
+  default.
+- *test:* upload and download from the wallet and the member portal, not just `pnm`.
+  This is where a wrong CORS rule shows.
+
+### What to know
+
+- **Private rooms** go through the VTC by default, not straight to the bucket, so that
+  the storage provider does not see readers' network addresses.
+  `[rooms.files] direct_transfer = "all"` changes that; `"off"` sends everything through
+  the VTC.
+- **Backups.** The bucket is yours to back up. A VTA backup carries the account and its
+  bindings but **not the secret**: after a VTA restore, run `secret-set` and `probe`
+  again.
+- **Kill switch.** `pnm -v <slug> external suspend rooms-bucket --context <vtc_name>`
+  stops all access at once; `resume` restores it.
+- You can now lower or remove `storage_capacity_bytes`, which only limits what the VTC
+  itself stores.
+
+## 15. A ballot box for elections
+
+The VTC decides who may vote and hands each voter a ticket. Ballots go to a separate
+service, the **ballot box** (`vti-voting-service`), so that neither side alone can link
+a voter to a ballot. The farm does not run one. This section stands one up on a host of
+your own and connects it to the session.
+
+Status of this section: taken from VTI's `docs/07-voting/README.md` and from one ballot
+box set up this way for a farm-hosted VTC in November 2026. The service's own guide says
+its ballot cryptography is unaudited: fine for polls and surveys; have it reviewed before
+a binding election.
+
+If the same person or organization runs the VTC and the ballot box, the separation is
+weaker, and voters are told so (`same_operator = true`). For a vote that matters, have
+someone independent run the ballot box.
+
+### What you need
+
+- A host outside the session with a public HTTPS name, for example
+  `ballots.example.org`, and a reverse proxy that terminates TLS.
+- The `vti-voting-service` binary. *test:* the farm's build pipeline does not publish
+  one as far as I know; build it from the VTI workspace
+  (`cargo build --release -p vti-voting-service`) on a build machine and copy it over.
+- `pnm` connected to the session's VTA.
+- The session's VTA DID, mediator DID and VTC DID, from the session's outputs.
+
+### Step 1: mint a setup key
+
+On the ballot box host:
+
+```sh
+vti-voting-service setup --setup-key-out /etc/vti-voting/setup-key.json   # --context voting
+```
+
+It prints a `did:key` and the grant to run next.
+
+### Step 2: grant it at the session's VTA
+
+```sh
+pnm -v <slug> contexts create --id voting --name "Voting service" \
+    --admin-did <the did:key from step 1> --admin-expires 1h --admin-handoff
+```
+
+### Step 3: provision the identity
+
+```toml
+# /etc/vti-voting/voting-setup.toml
+config_path    = "/etc/vti-voting/config.toml"
+vta_did        = "<the session's VTA DID>"
+context        = "voting"
+setup_key_file = "/etc/vti-voting/setup-key.json"
+mediator_did   = "<the session's mediator DID>"
+https_url      = "https://ballots.example.org"
+webvh_server   = "dids"                  # the session's DID host, as registered at the VTA
+data_dir       = "/var/lib/vti-voting"
+listen         = "127.0.0.1:8740"
+
+[secrets]
+backend = "encrypted-file"
+[secrets.encrypted_file]
+kek = { source = "passphrase", file = "/etc/vti-voting/kek-passphrase" }
+```
+
+```sh
+vti-voting-service setup --from /etc/vti-voting/voting-setup.toml   # prints ballot_box_did=…
+```
+
+- *test:* the exact `[secrets]` spelling. The service's guide shows `backend =
+  "keyring"`, but a plain build of the service had no keyring backend, only the
+  encrypted file and plaintext ones. The encrypted file with a random passphrase in an
+  owner-only file is what worked. If setup rejects the keys above, its error names the
+  accepted ones.
+- The ballot box's DID is published on the session's `dids` host, so the session has to
+  be up for the ballot box to be reachable.
+
+### Step 4: allow this community
+
+Setup writes an empty `[communities]` table into `config.toml`. Edit that table; do not
+add a second one, which is a TOML error.
+
+```toml
+[communities]
+allowed = ["<the session's VTC DID>"]
+```
+
+### Step 5: run it behind the proxy
+
+```sh
+vti-voting-service run --config /etc/vti-voting/config.toml
+curl -fsS http://127.0.0.1:8740/health/ready    # 200 and "messaging": "connected"
+```
+
+Run it under whatever supervises services on that host. In the proxy, forward
+`https://ballots.example.org` to `127.0.0.1:8740`, cap request bodies at about 1 MB, and
+rate-limit per source address: voters cast anonymously, and the service does neither
+itself. Keep `/health*` reachable only locally. Back up `data_dir`; it is the record of
+every election.
+
+### Step 6: trust it at the VTC
+
+In the farm portal's Configuration card, add and apply:
+
+```toml
+[[voting.trusted_ballot_boxes]]
+did           = "<ballot_box_did from step 3>"
+operator      = "<who runs it, as voters should read it>"
+same_operator = true      # false if someone independent runs it
+```
+
+### Step 7: a first poll
+
+Console → **Elections** → **New election**. Choose the ballot box, write a question, set
+voting to open a few minutes ahead so the registration lands first, and create it. The
+election should move to *registered*. Have a member take a ticket and vote from their
+wallet, then close and certify from the console.
+
+- *test:* the whole of this step on a farm session with current images.
+- If an election stays `pendingRegistration`, check `/health/ready` on the ballot box
+  and that the VTC's DID is in `allowed`.
+- If a wallet reports an unsupported version when opening the election, update the
+  wallet build.
+- The step 2 grant lasts an hour. Setup prints the `pnm acl delete` that ends it sooner.
+
+## 16. To do
+
+Not yet covered by this guide. Each needs a procedure, a decision, or a check.
+
+- [ ] **Test sections 4, 5, 8, 14 and 15 on a live farm session.** Nothing here has been
+      run end to end on the farm. Groups (`sign-document` on the VTA entry) and `vtc
+      website export` inside a farm pod are the least certain.
+- [ ] **Wallet sign-in link host.** The member portal's sign-in link and QR code point at
+      `link.trustoverip.org`, which had no DNS record on 2026-11-23. Members can paste
+      the link into the wallet, but tapping it fails. `[admin_ui] sign_in_link_host`
+      changes the host; it must be a public name off the portal's own domain that
+      wallets recognize. Decide what farm VTCs should use.
+- [ ] **A second administrator.** The farm installs single-administrator mode. Write the
+      steps for adding another person: the invite, their approver enrollment, then
+      turning `[acl] single_admin_mode` off in the Configuration card.
+- [ ] **Git namespaces and commit-signing grants.** Listed in section 3 only
+      (`[git_ns] bridges`, `[hooks.git-trust]`). No procedure.
+- [ ] **Wallet credentials at join (swiyu, EUDI).** Listed in section 3 only. It needs an
+      offline `vtc oid4vp install`, which on the farm is a Job on the volume, like the
+      approver enrollment in `vtc-data-rooms.md`.
+- [ ] **Networks, vetting, witnesses, notifications.** No required configuration was
+      found beyond the trusted-witness list, but their external prerequisites (a network
+      to join, a witness service) have not been checked. Confirm before calling them
+      console-only.
+- [ ] **Backup and restore.** Write the restore procedure. Known gaps to cover: a VTC
+      export omits room file bytes and the logo; a VTA backup omits external account
+      secrets; the ballot box's `data_dir` is separate.
+- [ ] **Custom domains.** Passkeys are bound to the VTC's address. Moving a session to a
+      custom domain after administrators have enrolled passkeys would orphan them. Add a
+      warning, or a migration procedure.
+- [ ] **Files on the volume without `kubectl`.** The landing page and the GeoIP database
+      both need cluster access. If session owners should manage these themselves, the
+      farm needs a file upload feature.
+- [ ] **A published ballot box binary or image.** So section 15 does not start with a
+      build from source. Possibly a farm-hosted ballot box, run by someone other than
+      the session owner.
+- [ ] **A default storage configuration.** Find out whether new rooms can start on the
+      S3 configuration (section 14, step 4).
