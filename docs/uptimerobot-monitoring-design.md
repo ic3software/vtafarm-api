@@ -153,8 +153,11 @@ Contract rules:
 - Return only fixed Infra or Platform component names and sanitized states. Do
   not return target URLs, deployment state, connection strings, or exception
   text.
-- Run downstream probes concurrently with a fixed three-second per-probe
+- Run downstream probes concurrently with a fixed three-second per-attempt
   timeout and an eight-second overall budget, below UptimeRobot's timeout.
+  Platform probes retry one transport failure (timeout, reset, refused) after
+  a 200 ms pause, so a single slow Cloudflare response does not report an
+  outage. An HTTP status is a definite answer and is not retried.
 - Use public HTTPS hostnames for downstream connectivity checks, not cluster
   Services. The result must cover DNS, Cloudflare, TLS, Traefik, and the
   application listener.
@@ -230,6 +233,15 @@ Launch all four probes concurrently and allow every probe to finish even when
 another fails. All required probes must pass. Internally log the aggregated
 errors; publicly return only the fixed component names and sanitized states.
 A single broken customer-owned VTA does not make this global component fail.
+
+When a public probe still fails, the handler also probes that component's
+in-cluster Service (one second, detached from the component deadline) and logs
+both results, for example `public status platform mediator: public probe
+failed after 2 attempt(s): ... context deadline exceeded; in-cluster ok in
+5ms`. A healthy in-cluster result points at Cloudflare or ingress rather than
+the service. This is an operator log only and never changes the public
+response. A retry that succeeds is logged as `recovered on attempt 2`, which
+makes edge slowness visible without reporting an outage.
 
 If product semantics later permit the VTC to be unavailable without affecting
 the default VTA connection path, split it into its own public component rather

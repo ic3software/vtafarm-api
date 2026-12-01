@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -210,5 +212,134 @@ func TestValidateStatusProbeURL(t *testing.T) {
 				t.Fatalf("error = %v, valid = %v", err, tt.valid)
 			}
 		})
+	}
+}
+
+// captureLog redirects the standard logger for the duration of a test.
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prevOut, prevFlags := log.Writer(), log.Flags()
+	log.SetOutput(&buf)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(prevOut)
+		log.SetFlags(prevFlags)
+	})
+	return &buf
+}
+
+func retryTestChecks(client *http.Client) *livePublicStatusChecks {
+	return &livePublicStatusChecks{
+		http:              client,
+		attemptTimeout:    100 * time.Millisecond,
+		retryDelay:        time.Millisecond,
+		diagnosticTimeout: 500 * time.Millisecond,
+	}
+}
+
+func TestProbeWithRetryRecoversFromSlowFirstAttempt(t *testing.T) {
+	logs := captureLog(t)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			<-r.Context().Done() // the first attempt hangs past its timeout
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	checks := retryTestChecks(server.Client())
+	if err := checks.probeWithRetry(t.Context(), "mediator", server.URL+"/public", ""); err != nil {
+		t.Fatalf("probe failed after a successful retry: %v", err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("calls = %d, want 2", got)
+	}
+	if !strings.Contains(logs.String(), "public status platform mediator: recovered on attempt 2") {
+		t.Fatalf("log = %q, want the recovery noted", logs.String())
+	}
+}
+
+func TestProbeWithRetryLogsInClusterDiagnostic(t *testing.T) {
+	logs := captureLog(t)
+	var publicCalls, internalCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal" {
+			internalCalls.Add(1)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		publicCalls.Add(1)
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	checks := retryTestChecks(server.Client())
+	err := checks.probeWithRetry(t.Context(), "mediator", server.URL+"/public", server.URL+"/internal")
+	if err == nil {
+		t.Fatal("probe succeeded although every public attempt timed out")
+	}
+	if got := publicCalls.Load(); got != statusProbeAttempts {
+		t.Fatalf("public calls = %d, want %d", got, statusProbeAttempts)
+	}
+	if got := internalCalls.Load(); got != 1 {
+		t.Fatalf("in-cluster calls = %d, want 1", got)
+	}
+	out := logs.String()
+	if !strings.Contains(out, "public status platform mediator: public probe failed after 2 attempt(s)") ||
+		!strings.Contains(out, "in-cluster ok in ") {
+		t.Fatalf("log = %q, want the failure and the in-cluster result", out)
+	}
+}
+
+func TestProbeWithRetryDoesNotRetryHTTPStatus(t *testing.T) {
+	logs := captureLog(t)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal" {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		calls.Add(1)
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	checks := retryTestChecks(server.Client())
+	err := checks.probeWithRetry(t.Context(), "vtc", server.URL+"/public", server.URL+"/internal")
+	var statusErr *statusHTTPError
+	if !errors.As(err, &statusErr) || statusErr.code != http.StatusServiceUnavailable || err.Error() != "HTTP 503" {
+		t.Fatalf("error = %v, want HTTP 503", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("calls = %d, want 1 (an HTTP status is not retried)", got)
+	}
+	if !strings.Contains(logs.String(), "after 1 attempt(s): HTTP 503; in-cluster failed: HTTP 503") {
+		t.Fatalf("log = %q", logs.String())
+	}
+}
+
+func TestProbeWithRetryWithoutInternalTarget(t *testing.T) {
+	logs := captureLog(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "down", http.StatusBadGateway)
+	}))
+	defer server.Close()
+
+	checks := retryTestChecks(server.Client())
+	if err := checks.probeWithRetry(t.Context(), "dids", server.URL, ""); err == nil {
+		t.Fatal("502 probe succeeded")
+	}
+	if !strings.Contains(logs.String(), "in-cluster not checked") {
+		t.Fatalf("log = %q", logs.String())
+	}
+}
+
+func TestPlatformCheckFitsOverallBudget(t *testing.T) {
+	worst := statusPlatformCheckTimeout + statusDiagnosticTimeout
+	if worst >= statusOverallTimeout {
+		t.Fatalf("worst-case platform check %v does not fit the %v overall budget", worst, statusOverallTimeout)
 	}
 }
