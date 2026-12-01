@@ -15,7 +15,7 @@ require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go v0.15.1
 	github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go/proof v0.3.0
-	github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go/specs v0.1.2
+	github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go/specs v0.3.1
 	golang.org/x/net v0.63.0
 	golang.org/x/sync v0.25.0
 	gorm.io/driver/postgres v1.6.3
