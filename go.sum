@@ -212,8 +212,8 @@ github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go v0.15.1 h1:fl2n2pnW0d
 github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go v0.15.1/go.mod h1:sv4HcVXEQ+tRZXwqchE0/Fx35lIjtNCZbDbh1c1AJp4=
 github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go/proof v0.3.0 h1:7BKzWizePIybBTZLXtaMKfbn0xFIefbxUb7C8FjVqdI=
 github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go/proof v0.3.0/go.mod h1:r6r4uUfqrDfk+cTim/lgXKX37qzJP/coYhCunoi9a9Y=
-github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go/specs v0.1.2 h1:LUipzCOp80jpo4ly6EY5owIWBXvQ9S78m9GPsIPB8Co=
-github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go/specs v0.1.2/go.mod h1:7NrCdskTMsRgpfkZ01tceIpI9rbRWqosnrnp+1kNEIo=
+github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go/specs v0.3.1 h1:Zlo314qXJkdD8aDH5h7YZyPpltwke+DFVpp1uqlAyGk=
+github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go/specs v0.3.1/go.mod h1:fmze5yge9bYH9sRLAvtDesb7KTUM1Txr3ZgV3E/dJkU=
 github.com/twitchyliquid64/golang-asm v0.15.1 h1:SU5vSMR7hnwNxj24w34ZyCi/FmDZTkS4MhqMhdFk5YI=
 github.com/twitchyliquid64/golang-asm v0.15.1/go.mod h1:a1lVb/DtPvCB8fslRZhAngC2+aY1QWCk3Cedj/Gdt08=
 github.com/ugorji/go/codec v1.3.1 h1:waO7eEiFDwidsBN6agj1vJQ4AG7lh2yqXyOXqhgQuyY=
