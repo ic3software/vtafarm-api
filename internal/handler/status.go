@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,8 +23,33 @@ import (
 
 const (
 	statusProbeTimeout   = 3 * time.Second
-	statusOverallTimeout = 8 * time.Second
+	statusOverallTimeout = 10 * time.Second
+
+	// A platform probe goes out through Cloudflare, so one slow edge response
+	// must not report an outage by itself. A transport failure (timeout,
+	// reset, refused) is retried once after a short pause; an HTTP status is a
+	// definite answer and is not. Two attempts plus the pause plus the
+	// operator diagnostic below fit inside statusOverallTimeout.
+	statusProbeAttempts        = 2
+	statusProbeRetryDelay      = 200 * time.Millisecond
+	statusPlatformCheckTimeout = statusProbeAttempts*statusProbeTimeout + statusProbeRetryDelay + statusDiagnosticTimeout
+	statusDiagnosticTimeout    = time.Second
 )
+
+// In-cluster Service port and health path of each full_stack component, as
+// provisioned in internal/setup (orchestrator_fullstack.go and
+// orchestrator_vtc.go). Used only for the operator diagnostic logged when a
+// public probe fails; never part of a public response.
+var platformInternalHealth = map[string]struct {
+	name func(uint) string
+	port int
+	path string
+}{
+	"vta":      {k8s.FSVtaName, 8100, "/health"},
+	"mediator": {k8s.FSMediatorName, 7037, "/mediator/v1/readyz"},
+	"dids":     {k8s.FSDidsName, 8534, "/health"},
+	"vtc":      {k8s.FSVtcName, 8200, "/health"},
+}
 
 type StatusConfig struct {
 	ClusterDomain   string
@@ -150,6 +176,18 @@ type livePublicStatusChecks struct {
 	k8s  *k8s.Client
 	cfg  StatusConfig
 	http *http.Client
+
+	// Zero means the package constants; tests shorten them.
+	attemptTimeout    time.Duration
+	retryDelay        time.Duration
+	diagnosticTimeout time.Duration
+}
+
+func durationOr(d, fallback time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return fallback
 }
 
 func (h *livePublicStatusChecks) Farm(ctx context.Context) (farmComponentStatus, error) {
@@ -213,6 +251,12 @@ func (h *livePublicStatusChecks) Platform(ctx context.Context) (platformComponen
 		{component: "vtc", target: "https://" + stack.VtcFQDN() + "/health"},
 	}
 
+	var internal map[string]string
+	if h.k8s != nil {
+		ns := h.k8s.UserNamespace(strconv.FormatUint(uint64(stack.UserID), 10))
+		internal = platformInternalTargets(ns, stack.ID)
+	}
+
 	validChecks := make([]statusComponentCheck, 0, len(targets))
 	failures := make([]error, 0, len(targets))
 	for _, probe := range targets {
@@ -221,11 +265,12 @@ func (h *livePublicStatusChecks) Platform(ctx context.Context) (platformComponen
 			failures = append(failures, fmt.Errorf("%s target: %w", probe.component, err))
 			continue
 		}
-		target := probe.target
+		component, target := probe.component, probe.target
 		validChecks = append(validChecks, statusComponentCheck{
-			component: probe.component,
+			component: component,
+			timeout:   statusPlatformCheckTimeout,
 			check: func(componentCtx context.Context) error {
-				return h.probe(componentCtx, target)
+				return h.probeWithRetry(componentCtx, component, target, internal[component])
 			},
 		})
 	}
@@ -248,6 +293,8 @@ type statusProbeTarget struct {
 type statusComponentCheck struct {
 	component string
 	check     func(context.Context) error
+	// timeout bounds the whole check; zero means statusProbeTimeout.
+	timeout time.Duration
 }
 
 type statusComponentResult struct {
@@ -262,7 +309,7 @@ func runStatusChecks(ctx context.Context, checks []statusComponentCheck) (map[st
 	for _, check := range checks {
 		check := check
 		group.Go(func() error {
-			componentCtx, cancel := context.WithTimeout(ctx, statusProbeTimeout)
+			componentCtx, cancel := context.WithTimeout(ctx, durationOr(check.timeout, statusProbeTimeout))
 			defer cancel()
 			results <- statusComponentResult{component: check.component, err: check.check(componentCtx)}
 			return nil
@@ -305,6 +352,73 @@ func (h *livePublicStatusChecks) platformStack(ctx context.Context) (*model.Setu
 	return stack, nil
 }
 
+// platformInternalTargets maps each component to the in-cluster health URL of
+// the platform stack's Service in the given namespace. Every part is fixed or
+// derived from our own row IDs, so no caller-supplied text reaches the URL.
+func platformInternalTargets(namespace string, sessionID uint) map[string]string {
+	targets := make(map[string]string, len(platformInternalHealth))
+	for component, svc := range platformInternalHealth {
+		targets[component] = fmt.Sprintf("http://%s.%s.svc:%d%s", svc.name(sessionID), namespace, svc.port, svc.path)
+	}
+	return targets
+}
+
+// probeWithRetry probes a public target, retrying one transport failure.
+// When the probe still fails it also probes the component's in-cluster
+// Service and logs both results, so operators can tell an edge or ingress
+// problem from a service that is down. The public result is unaffected.
+func (h *livePublicStatusChecks) probeWithRetry(ctx context.Context, component, target, internalTarget string) error {
+	var err error
+	attempts := 0
+	for attempts < statusProbeAttempts {
+		if attempts > 0 {
+			timer := time.NewTimer(durationOr(h.retryDelay, statusProbeRetryDelay))
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return h.probeFailed(ctx, component, attempts, err, internalTarget)
+			case <-timer.C:
+			}
+		}
+		attempts++
+		attemptCtx, cancel := context.WithTimeout(ctx, durationOr(h.attemptTimeout, statusProbeTimeout))
+		err = h.probe(attemptCtx, target)
+		cancel()
+		if err == nil {
+			if attempts > 1 {
+				log.Printf("public status platform %s: recovered on attempt %d", component, attempts)
+			}
+			return nil
+		}
+		var statusErr *statusHTTPError
+		if errors.As(err, &statusErr) {
+			break
+		}
+	}
+	return h.probeFailed(ctx, component, attempts, err, internalTarget)
+}
+
+func (h *livePublicStatusChecks) probeFailed(ctx context.Context, component string, attempts int, err error, internalTarget string) error {
+	internal := "not checked"
+	if internalTarget != "" && ctx.Err() == nil {
+		diagCtx, cancel := context.WithTimeout(ctx, durationOr(h.diagnosticTimeout, statusDiagnosticTimeout))
+		start := time.Now()
+		if internalErr := h.probe(diagCtx, internalTarget); internalErr != nil {
+			internal = "failed: " + internalErr.Error()
+		} else {
+			internal = fmt.Sprintf("ok in %dms", time.Since(start).Milliseconds())
+		}
+		cancel()
+	}
+	log.Printf("public status platform %s: public probe failed after %d attempt(s): %v; in-cluster %s", component, attempts, err, internal)
+	return err
+}
+
+// statusHTTPError is a probe that got an HTTP response with a non-2xx status.
+type statusHTTPError struct{ code int }
+
+func (e *statusHTTPError) Error() string { return fmt.Sprintf("HTTP %d", e.code) }
+
 func (h *livePublicStatusChecks) probe(ctx context.Context, target string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
@@ -319,7 +433,7 @@ func (h *livePublicStatusChecks) probe(ctx context.Context, target string) error
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+		return &statusHTTPError{code: resp.StatusCode}
 	}
 	return nil
 }

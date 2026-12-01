@@ -1366,7 +1366,10 @@ paths:
       description: |
         Concurrently checks the platform VTA, mediator, DID hosting, and VTC
         through their public HTTPS health endpoints. The component map reports
-        every sanitized result without exposing targets or raw errors.
+        every sanitized result without exposing targets or raw errors. A probe
+        that fails at the transport level (timeout, reset, refused) is retried
+        once before its component is reported unavailable; an HTTP error
+        status is not retried.
       tags: [System]
       security: []
       responses:
