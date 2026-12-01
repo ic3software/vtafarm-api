@@ -343,3 +343,29 @@ func TestPlatformCheckFitsOverallBudget(t *testing.T) {
 		t.Fatalf("worst-case platform check %v does not fit the %v overall budget", worst, statusOverallTimeout)
 	}
 }
+
+func TestPlatformInternalTargets(t *testing.T) {
+	got := platformInternalTargets("vtafarm-user-1", 67)
+	want := map[string]string{
+		"vta":      "http://fs-67-vta.vtafarm-user-1.svc:8100/health",
+		"mediator": "http://fs-67-mediator.vtafarm-user-1.svc:7037/mediator/v1/readyz",
+		"dids":     "http://fs-67-dids.vtafarm-user-1.svc:8534/health",
+		"vtc":      "http://fs-67-vtc.vtafarm-user-1.svc:8200/health",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("targets = %v, want %v", got, want)
+	}
+	for component, wantURL := range want {
+		if got[component] != wantURL {
+			t.Errorf("targets[%q] = %q, want %q", component, got[component], wantURL)
+		}
+	}
+	// Every public component needs a diagnostic target.
+	components := unknownPlatformComponentStatus()
+	for component := range got {
+		components.set(component, "seen")
+	}
+	if components.VTA != "seen" || components.Mediator != "seen" || components.DIDs != "seen" || components.VTC != "seen" {
+		t.Fatalf("diagnostic targets do not cover every platform component: %+v", components)
+	}
+}

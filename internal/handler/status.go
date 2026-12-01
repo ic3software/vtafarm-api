@@ -251,7 +251,11 @@ func (h *livePublicStatusChecks) Platform(ctx context.Context) (platformComponen
 		{component: "vtc", target: "https://" + stack.VtcFQDN() + "/health"},
 	}
 
-	internal := h.platformInternalTargets(stack)
+	var internal map[string]string
+	if h.k8s != nil {
+		ns := h.k8s.UserNamespace(strconv.FormatUint(uint64(stack.UserID), 10))
+		internal = platformInternalTargets(ns, stack.ID)
+	}
 
 	validChecks := make([]statusComponentCheck, 0, len(targets))
 	failures := make([]error, 0, len(targets))
@@ -348,16 +352,13 @@ func (h *livePublicStatusChecks) platformStack(ctx context.Context) (*model.Setu
 	return stack, nil
 }
 
-// platformInternalTargets maps each component to its in-cluster health URL,
-// or returns nil when there is no Kubernetes client to name the namespace.
-func (h *livePublicStatusChecks) platformInternalTargets(stack *model.SetupSession) map[string]string {
-	if h.k8s == nil {
-		return nil
-	}
-	ns := h.k8s.UserNamespace(strconv.FormatUint(uint64(stack.UserID), 10))
+// platformInternalTargets maps each component to the in-cluster health URL of
+// the platform stack's Service in the given namespace. Every part is fixed or
+// derived from our own row IDs, so no caller-supplied text reaches the URL.
+func platformInternalTargets(namespace string, sessionID uint) map[string]string {
 	targets := make(map[string]string, len(platformInternalHealth))
 	for component, svc := range platformInternalHealth {
-		targets[component] = fmt.Sprintf("http://%s.%s.svc:%d%s", svc.name(stack.ID), ns, svc.port, svc.path)
+		targets[component] = fmt.Sprintf("http://%s.%s.svc:%d%s", svc.name(sessionID), namespace, svc.port, svc.path)
 	}
 	return targets
 }
