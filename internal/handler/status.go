@@ -23,7 +23,7 @@ import (
 
 const (
 	statusProbeTimeout   = 3 * time.Second
-	statusOverallTimeout = 8 * time.Second
+	statusOverallTimeout = 10 * time.Second
 
 	// A platform probe goes out through Cloudflare, so one slow edge response
 	// must not report an outage by itself. A transport failure (timeout,
@@ -32,7 +32,7 @@ const (
 	// operator diagnostic below fit inside statusOverallTimeout.
 	statusProbeAttempts        = 2
 	statusProbeRetryDelay      = 200 * time.Millisecond
-	statusPlatformCheckTimeout = statusProbeAttempts*statusProbeTimeout + statusProbeRetryDelay
+	statusPlatformCheckTimeout = statusProbeAttempts*statusProbeTimeout + statusProbeRetryDelay + statusDiagnosticTimeout
 	statusDiagnosticTimeout    = time.Second
 )
 
@@ -400,10 +400,8 @@ func (h *livePublicStatusChecks) probeWithRetry(ctx context.Context, component, 
 
 func (h *livePublicStatusChecks) probeFailed(ctx context.Context, component string, attempts int, err error, internalTarget string) error {
 	internal := "not checked"
-	if internalTarget != "" {
-		// Detached from the component deadline, which may already have
-		// passed, and bounded separately so the response stays in budget.
-		diagCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), durationOr(h.diagnosticTimeout, statusDiagnosticTimeout))
+	if internalTarget != "" && ctx.Err() == nil {
+		diagCtx, cancel := context.WithTimeout(ctx, durationOr(h.diagnosticTimeout, statusDiagnosticTimeout))
 		start := time.Now()
 		if internalErr := h.probe(diagCtx, internalTarget); internalErr != nil {
 			internal = "failed: " + internalErr.Error()

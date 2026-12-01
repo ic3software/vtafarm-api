@@ -337,8 +337,33 @@ func TestProbeWithRetryWithoutInternalTarget(t *testing.T) {
 	}
 }
 
+func TestPlatformDiagnosticStopsOnRequestCancellation(t *testing.T) {
+	logs := captureLog(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal" {
+			cancel()
+			<-r.Context().Done()
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	checks := retryTestChecks(server.Client())
+	err := checks.probeWithRetry(ctx, "vtc", server.URL, server.URL+"/internal")
+	var statusErr *statusHTTPError
+	if !errors.As(err, &statusErr) || statusErr.code != http.StatusServiceUnavailable {
+		t.Fatalf("public probe error = %v, want HTTP 503", err)
+	}
+	if !strings.Contains(logs.String(), context.Canceled.Error()) {
+		t.Fatalf("log = %q, want canceled diagnostic", logs.String())
+	}
+}
+
 func TestPlatformCheckFitsOverallBudget(t *testing.T) {
-	worst := statusPlatformCheckTimeout + statusDiagnosticTimeout
+	worst := statusPlatformCheckTimeout
 	if worst >= statusOverallTimeout {
 		t.Fatalf("worst-case platform check %v does not fit the %v overall budget", worst, statusOverallTimeout)
 	}
