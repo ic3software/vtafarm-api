@@ -286,7 +286,8 @@ It already shows your community's name, description and stored logo, and follows
 theme's light and dark choice. Many communities need nothing more.
 
 To replace it with your own page, the VTC serves a directory on its volume. This is the
-one task that needs a farm operator with `kubectl`.
+one task that needs a farm operator with `kubectl`, working on the cluster that runs the
+session (add `--context <cluster>` to each command if that is not your current one).
 
 ```bash
 NS=vtafarm-user-<userID>; SID=<sessionID>
@@ -294,28 +295,44 @@ NS=vtafarm-user-<userID>; SID=<sessionID>
 # 1. Write the built-in page to the volume, as a starting point.
 kubectl -n "$NS" exec deploy/fs-$SID-vtc -- vtc website export /work/vtc/landing
 
-# 2. Copy it out, edit it locally, and copy files back one at a time.
+# 2. Copy it out, edit it locally, and copy files back one at a time. Binary files
+#    (fonts, images) copy the same way.
 kubectl -n "$NS" exec deploy/fs-$SID-vtc -- cat /work/vtc/landing/index.html > index.html
 kubectl -n "$NS" exec -i deploy/fs-$SID-vtc -- sh -c 'cat > /work/vtc/landing/index.html' < index.html
 kubectl -n "$NS" exec -i deploy/fs-$SID-vtc -- sh -c 'cat > /work/vtc/landing/hero.png'   < hero.png
 ```
 
-3. Only now add the setting in the Configuration card and apply:
+3. Only now add the setting in the Configuration card and apply. The farm's
+   `config.toml` already has a `[website]` section. Add the line under that header; a
+   second `[website]` header is a duplicated table.
 
    ```toml
-   [website]
    landing_dir = "/work/vtc/landing"
    ```
 
 After that one restart, the directory is read on every request. Later edits to files in
-it show on the next page load, with no restart and no configuration change.
+it are served at once, with no restart and no configuration change.
+
+Browsers may still show the old file. The VTC answers every landing file with
+`cache-control: no-cache`, but the farm's Cloudflare zone hands `.css`, `.js`, font and
+image files to browsers with `max-age=14400`. So an edit to `index.html` shows on a
+normal reload, while a returning visitor keeps an edited stylesheet, script, font or
+image for up to four hours. Check your own edit with a hard reload or a private window.
+To reach every visitor at once, change the file's address in `index.html`, for example
+`/site.css?v=2`.
+
+The export is a good starting point for a restyle: add one stylesheet of your own, link
+it in `index.html` after `site.css`, and override the design tokens (`--brand-500`,
+`--bg`, `--font-sans` and the rest, listed in `tokens.css`). The built-in files stay
+untouched and the page's script keeps working.
 
 Rules for the page:
 
 - `index.html` must exist. Neither it nor the directory may be world-writable.
 - `vtc website export` refuses a directory that already has files in it.
-- Keep scripts and styles in files, not inline; the VTC's content security policy blocks
-  inline ones. Images must be files in the directory (or `data:` URIs).
+- Keep scripts in files, not inline; the VTC's content security policy blocks inline
+  ones. Images and fonts must be files in the directory (or `data:` URIs): the policy
+  allows nothing from another host.
 - An unknown path serves `index.html`. Hidden files and executables are never served.
 - Keep a link to `/members/` so members can find the portal.
 - To show the stored logo on your own page, use `<img src="/v1/community/logo">`.
@@ -349,10 +366,15 @@ assistant connected through `vtc-mcp`). The console has cards for some of them: 
 session timeout, the trusted witnesses, and on the Groups page where identities are
 published and how they are presented.
 
+Two tasks do the work: `config/show` lists every key with its value and where the value
+comes from (the default, `config.toml`, or a stored change), and `config/patch` changes
+one or more keys. Their addresses are `https://trusttasks.org/spec/config/show/0.1` and
+`https://trusttasks.org/spec/config/patch/0.1`. They are not under `vtc/config/`, which
+holds only the configuration export and import.
+
 | Key | What it does |
 | --- | --- |
-| `log.level` | log detail |
-| `auth.admin_idle_timeout` | console idle sign-out |
+| `auth.admin_idle_timeout` | idle sign-out for the console and the member portal, in seconds; applies at once |
 | `acl.action_lifetime`, `acl.action_max_open`, `acl.action_max_open_per_requester`, `acl.action_decline_cooldown`, `acl.removal_cooling_off` | the action list's timers and limits |
 | `acl.unrestricted_admin_consent_threshold` | how many other administrators must consent |
 | `acl.consent_request_push` | push approval requests to approvers' devices |
@@ -362,6 +384,11 @@ published and how they are presented.
 
 `[acl] single_admin_mode` is not in this list on purpose. It can only be changed in
 `config.toml`. Turn it off there when a second person becomes an administrator.
+
+`log.level` is not in the list either, although `config/show` reports it as changeable
+without a restart. On VTI-Fig, `config/patch` accepts and stores a new level, but the
+VTC keeps logging at the old one, and a restart does not apply the stored value. Set
+the log level with `[log] level` in `config.toml`.
 
 ## 11. Settings with working defaults
 
@@ -391,13 +418,14 @@ inside `[rooms.files]`, and the session and size limits in `[oid4vp]`.
 | Apply answers 409 | another change or an upgrade is running on the session | wait and retry |
 | Create a room or group: `noKeyHolder` | the section is missing from `config.toml` | section 4 |
 | Create a room or group: `keyHolderRefused`, *DID not in ACL*, *does not carry the … capability* | the VTC's entry at the VTA is missing, in the wrong context, or lacks a capability | section 5 |
+| Claiming a wallet admin invite: *has no relying party pinned, so the wallet will not use a step-up approver* | the wallet has never signed in to this VTC's address | sign in to the console with the wallet once, then open the same invite link again; the failed attempt does not spend it |
 | *holds no step-up factor* | the administrator has no passkey or approver device, or a DID host was unreachable during the check | enroll a factor; check the session's `dids` component and retry |
 | *Room files are off* still shown | `[rooms.files]` did not land, or the change rolled back | reopen the editor; it shows the live file |
 | Uploads fail with a storage error | the volume is full | grow the claim or lower `storage_capacity_bytes` |
 | No ballot box offered when creating an election | `[[voting.trusted_ballot_boxes]]` is missing | section 15 |
 | Election stays `pendingRegistration` | the ballot box is unreachable or does not allow this community | check the ballot box's allowed communities and its health |
 | Logo not shown | an old **Logo URL** on another host and no stored logo | upload the logo in the **Logo** card |
-| Landing page edit not showing | browser cache, or the file went to a different path | reload; list the directory with `kubectl exec … -- ls -la /work/vtc/landing` |
+| Landing page edit not showing | the browser's cached copy (up to four hours for styles, scripts, fonts and images), or the file went to a different path | hard reload, or change the file's address in `index.html` (section 8); list the directory with `kubectl exec … -- ls -la /work/vtc/landing` |
 
 ## 14. Room files in an S3 bucket
 
@@ -414,6 +442,13 @@ most likely to need adjusting.
 **Before you start:** sections 4 and 5 done (`[rooms.files]` must be present; the bucket
 replaces where files go, not the switch that allows them), a bucket, and the right to
 create an access key for it.
+
+Use a bucket that holds nothing else. Do not use a folder in a bucket that also holds
+backups or other data: the CORS and lifecycle rules in step 2 apply to the whole bucket,
+members' browsers talk to the bucket directly, and the VTA's `--prefix` binding limits
+what the VTC may ask for, not what the access key can reach.
+
+Adding a bucket moves nothing. Rooms stay on the storage they have until step 4.
 
 ### Step 1: let the VTC use external accounts
 
@@ -448,6 +483,12 @@ At the provider, create an access key holding exactly the printed policy, and ap
 printed lifecycle rule and CORS rule. In the CORS rule set `AllowedOrigins` to the
 address members load the portal from, `https://vtc-<name>.<zone>`. Without it, uploads
 from a browser fail while `pnm` uploads work.
+
+Some providers cannot scope a key that way. On Hetzner Object Storage a key is valid for
+every bucket in its project, with no policy of its own (from Hetzner's documentation,
+not tested here). There, put the room bucket and its key in a project of their own, or
+add a bucket policy to every other bucket in the project that denies all keys except the
+ones you list.
 
 ```bash
 # The secret half: typed without echo, sealed, never shown again.
@@ -505,10 +546,11 @@ service, the **ballot box** (`vti-voting-service`), so that neither side alone c
 a voter to a ballot. The farm does not run one. This section stands one up on a host of
 your own and connects it to the session.
 
-Status of this section: taken from VTI's `docs/07-voting/README.md` and from one ballot
-box set up this way for a farm-hosted VTC in November 2026. The service's own guide says
-its ballot cryptography is unaudited: fine for polls and surveys; have it reviewed before
-a binding election.
+Status of this section: run end to end on 2026-12-01 for a farm session on VTI-Fig
+images, with the ballot box on a separate server: a poll was created, voted on from
+Keyring, changed from the member portal, closed early and certified. The service's own
+guide says its ballot cryptography is unaudited: fine for polls and surveys; have it
+reviewed before a binding election.
 
 If the same person or organization runs the VTC and the ballot box, the separation is
 weaker, and voters are told so (`same_operator = true`). For a vote that matters, have
@@ -518,11 +560,27 @@ someone independent run the ballot box.
 
 - A host outside the session with a public HTTPS name, for example
   `ballots.example.org`, and a reverse proxy that terminates TLS.
-- The `vti-voting-service` binary. *test:* the farm's build pipeline does not publish
-  one as far as I know; build it from the VTI workspace
-  (`cargo build --release -p vti-voting-service`) on a build machine and copy it over.
+- The `vti-voting-service` binary, built from the same VTI release as the session's
+  images. The farm's build pipeline does not publish one. Build it in a container and
+  copy it to the host; it takes about three minutes and the result needs only the C
+  library, so it runs on any recent Linux:
+
+  ```sh
+  git -C <VTI checkout> archive <release tag> | tar x -C src
+  docker run --rm -v "$PWD/src:/build" -v "$PWD/target:/target" \
+      -e CARGO_TARGET_DIR=/target -w /build rust:1.100.0-bookworm bash -c '
+        apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+            clang cmake libdbus-1-dev libssl-dev pkg-config &&
+        cargo build --release --locked -p vti-voting-service'
+  # the binary is target/release/vti-voting-service
+  ```
 - `pnm` connected to the session's VTA.
 - The session's VTA DID, mediator DID and VTC DID, from the session's outputs.
+
+One host can run several ballot boxes. Each needs its own directory, listen port, host
+name, service unit and identity; give each its own binary path if they are different
+builds. One ballot box can also serve several communities, since `allowed` in step 4 is
+a list (not tested here with more than one).
 
 ### Step 1: mint a setup key
 
@@ -556,7 +614,7 @@ data_dir       = "/var/lib/vti-voting"
 listen         = "127.0.0.1:8740"
 
 [secrets]
-backend = "encrypted-file"
+backend = "encrypted_file"
 [secrets.encrypted_file]
 kek = { source = "passphrase", file = "/etc/vti-voting/kek-passphrase" }
 ```
@@ -565,22 +623,24 @@ kek = { source = "passphrase", file = "/etc/vti-voting/kek-passphrase" }
 vti-voting-service setup --from /etc/vti-voting/voting-setup.toml   # prints ballot_box_did=…
 ```
 
-- *test:* the exact `[secrets]` spelling. The service's guide shows `backend =
-  "keyring"`, but a plain build of the service had no keyring backend, only the
-  encrypted file and plaintext ones. The encrypted file with a random passphrase in an
-  owner-only file is what worked. If setup rejects the keys above, its error names the
-  accepted ones.
+- The service's guide shows `backend = "keyring"`, but a plain build of the service has
+  no keyring backend, only the encrypted file and plaintext ones. Use the encrypted
+  file, spelled `encrypted_file` with an underscore, with a random passphrase in an
+  owner-only file (`head -c 32 /dev/urandom | base64 > kek-passphrase` under
+  `umask 077`). Back that file up with `data_dir`: without it the keys cannot be opened.
 - The ballot box's DID is published on the session's `dids` host, so the session has to
   be up for the ballot box to be reachable.
 
 ### Step 4: allow this community
 
-Setup writes an empty `[communities]` table into `config.toml`. Edit that table; do not
-add a second one, which is a TOML error.
+Setup writes a `[communities]` table into `config.toml` that holds only
+`max_unfinished`. Add `allowed` to that table; do not add a second one, which is a TOML
+error.
 
 ```toml
 [communities]
 allowed = ["<the session's VTC DID>"]
+max_unfinished = 20
 ```
 
 ### Step 5: run it behind the proxy
@@ -590,7 +650,8 @@ vti-voting-service run --config /etc/vti-voting/config.toml
 curl -fsS http://127.0.0.1:8740/health/ready    # 200 and "messaging": "connected"
 ```
 
-Run it under whatever supervises services on that host. In the proxy, forward
+Run it under whatever supervises services on that host, so that it comes back after a
+reboot. In the proxy, forward
 `https://ballots.example.org` to `127.0.0.1:8740`, cap request bodies at about 1 MB, and
 rate-limit per source address: voters cast anonymously, and the service does neither
 itself. Keep `/health*` reachable only locally. Back up `data_dir`; it is the record of
@@ -607,14 +668,25 @@ operator      = "<who runs it, as voters should read it>"
 same_operator = true      # false if someone independent runs it
 ```
 
+The double-bracket header creates the `voting` section; no separate `[voting]` header is
+needed. `same_operator` can be changed later, and the disclosure voters see for an
+existing election follows the current value.
+
 ### Step 7: a first poll
 
 Console → **Elections** → **New election**. Choose the ballot box, write a question, set
 voting to open a few minutes ahead so the registration lands first, and create it. The
 election should move to *registered*. Have a member take a ticket and vote from their
-wallet, then close and certify from the console.
+wallet or the member portal, then close and certify from the console. An assistant
+connected through `vtc-mcp` can create, close and certify as well.
 
-- *test:* the whole of this step on a farm session with current images.
+- A non-binding poll needs no second administrator and no step-up to create.
+- To close before the scheduled time, the election must have been created with early
+  closing allowed.
+- A member may vote again where the election allows it, from either client; the last
+  ballot is the one counted.
+- Running totals are served by the ballot box, not the VTC. The VTC has the result once
+  the election is certified.
 - If an election stays `pendingRegistration`, check `/health/ready` on the ballot box
   and that the VTC's DID is in `allowed`.
 - If a wallet reports an unsupported version when opening the election, update the
@@ -625,9 +697,10 @@ wallet, then close and certify from the console.
 
 Not yet covered by this guide. Each needs a procedure, a decision, or a check.
 
-- [ ] **Test sections 4, 5, 8, 14 and 15 on a live farm session.** Nothing here has been
-      run end to end on the farm. Groups (`sign-document` on the VTA entry) and `vtc
-      website export` inside a farm pod are the least certain.
+- [ ] **Test section 14 on a live farm session.** Sections 4 to 10 and 15 were run on a
+      production session on VTI-Fig images on 2026-11-30 and 2026-12-01. Room files in an
+      S3 bucket were not: the volume is enough for a small community. When it is run,
+      check the CORS and lifecycle rules on the provider used.
 - [ ] **Wallet sign-in link host.** The member portal's sign-in link and QR code point at
       `link.trustoverip.org`, which had no DNS record on 2026-11-23. Members can paste
       the link into the wallet, but tapping it fails. `[admin_ui] sign_in_link_host`
@@ -635,7 +708,22 @@ Not yet covered by this guide. Each needs a procedure, a decision, or a check.
       wallets recognize. Decide what farm VTCs should use.
 - [ ] **A second administrator.** The farm installs single-administrator mode. Write the
       steps for adding another person: the invite, their approver enrollment, then
-      turning `[acl] single_admin_mode` off in the Configuration card.
+      turning `[acl] single_admin_mode` off in the Configuration card. Tested so far, for
+      giving the first administrator a wallet identity beside the install passkey:
+      **Access control** → **Admin invites** → **Invite admin** → *with a wallet* writes
+      the administrator entry at once in single-administrator mode. The invited identity
+      must sign in to the console with the wallet once before opening the invite link,
+      and only then claim the link, which binds the wallet's approver as the step-up
+      factor.
+- [ ] **Connecting an assistant.** Section 10 mentions `vtc-mcp` in passing. Decide
+      whether this guide gets a short section on it (a key per community, a signing-key
+      delegation from **Console signing keys** → **Authorize another key**, step-ups by
+      link) or only a pointer to `docs/03-vtc/vtc-mcp.md` in VTI.
+- [ ] **The log level.** `log.level` cannot be changed while the VTC runs (section 10).
+      Raise it in VTI, or drop it from what `config/show` lists as changeable.
+- [ ] **Browser caching of landing page files.** The farm's Cloudflare zone tells
+      browsers to keep static files for four hours (section 8). Decide whether the zone
+      should pass the VTC's own `no-cache` through.
 - [ ] **Git namespaces and commit-signing grants.** Listed in section 3 only
       (`[git_ns] bridges`, `[hooks.git-trust]`). No procedure.
 - [ ] **Wallet credentials at join (swiyu, EUDI).** Listed in section 3 only. It needs an
