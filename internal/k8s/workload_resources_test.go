@@ -15,11 +15,11 @@ func TestDefaultResourceProfiles(t *testing.T) {
 	tests := []struct {
 		component, cpuRequest, cpuLimit, memoryRequest, memoryLimit string
 	}{
-		{ComponentVTA, "10m", "100m", "16Mi", "64Mi"},
+		{ComponentVTA, "10m", "100m", "32Mi", "64Mi"},
 		{ComponentMediator, "50m", "250m", "128Mi", "256Mi"},
-		{ComponentDids, "10m", "100m", "64Mi", "128Mi"},
+		{ComponentDids, "10m", "100m", "32Mi", "128Mi"},
 		{ComponentVTC, "10m", "100m", "64Mi", "256Mi"},
-		{ComponentTrustRegistry, "10m", "100m", "64Mi", "256Mi"},
+		{ComponentTrustRegistry, "10m", "100m", "32Mi", "128Mi"},
 	}
 	for _, test := range tests {
 		profile, ok := DefaultResourceProfile(test.component)

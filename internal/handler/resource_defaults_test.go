@@ -71,7 +71,7 @@ func TestResourceDefaultsPersistence(t *testing.T) {
 		requestTotal += resources.Requests.Memory().Value()
 		limitTotal += resources.Limits.Memory().Value()
 	}
-	if requestTotal != 336<<20 || limitTotal != 960<<20 {
+	if requestTotal != 288<<20 || limitTotal != 832<<20 {
 		t.Fatalf("factory totals = %d / %d", requestTotal, limitTotal)
 	}
 	inputs := []workloadResourceInput{
