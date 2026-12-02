@@ -376,8 +376,8 @@ Include the component wherever deployed-component inventory is used: session
 responses, progress/logs, version selection, self-service/admin upgrades, recovery,
 resource profiles/capacity, backup/export, and full-session teardown. Capacity must
 distinguish opted-out stacks from five-component stacks and admit an add-on using
-its incremental cost. The working branch starts with a 10m CPU request, 64Mi
-memory request, 256Mi memory limit, and 200Mi PVC. These are provisional factory
+its incremental cost. The working branch starts with a 10m CPU request, 32Mi
+memory request, 128Mi memory limit, and 200Mi PVC. These are provisional factory
 values, not measured production sizing. Validate them against expected records
 and traffic in staging; compute and new-PVC defaults can be changed through the
 Farm UI without resizing existing PVCs.

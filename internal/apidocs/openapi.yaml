@@ -3174,7 +3174,7 @@ paths:
                       component: { type: string, enum: [mediator, vtc, vta, dids, trust-registry] }
                       cpu_request: { type: string, example: 25m }
                       cpu_limit: { type: string, example: 250m }
-                      memory_request: { type: string, example: 16Mi }
+                      memory_request: { type: string, example: 32Mi }
                       memory_limit: { type: string, example: 64Mi }
                       storage_size: { type: string, example: 200Mi, description: "PVC size for newly created workloads only." }
       responses:

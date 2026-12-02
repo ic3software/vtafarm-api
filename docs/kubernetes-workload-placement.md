@@ -97,7 +97,7 @@ does not promise to choose the node with the lowest live memory usage, and it
 does not continuously move healthy Pods after a drained node returns. A
 replacement can consequently land on the same overloaded node.
 
-This is compounded by the current VTA request of `10m` CPU and `16Mi` memory.
+This is compounded by the current VTA request of `10m` CPU and `32Mi` memory.
 The scheduler sees that declared request rather than the full observed runtime
 cost, so an overloaded node can still appear capable of accepting another VTA.
 Placement policy and realistic requests are both required; neither one replaces

@@ -33,15 +33,15 @@ type ResourceProfile struct {
 func DefaultResourceProfile(component string) (ResourceProfile, bool) {
 	switch component {
 	case ComponentVTA:
-		return ResourceProfile{CPURequest: "10m", CPULimit: "100m", MemoryRequest: "16Mi", MemoryLimit: "64Mi"}, true
+		return ResourceProfile{CPURequest: "10m", CPULimit: "100m", MemoryRequest: "32Mi", MemoryLimit: "64Mi"}, true
 	case ComponentMediator:
 		return ResourceProfile{CPURequest: "50m", CPULimit: "250m", MemoryRequest: "128Mi", MemoryLimit: "256Mi"}, true
 	case ComponentDids:
-		return ResourceProfile{CPURequest: "10m", CPULimit: "100m", MemoryRequest: "64Mi", MemoryLimit: "128Mi"}, true
+		return ResourceProfile{CPURequest: "10m", CPULimit: "100m", MemoryRequest: "32Mi", MemoryLimit: "128Mi"}, true
 	case ComponentVTC:
 		return ResourceProfile{CPURequest: "10m", CPULimit: "100m", MemoryRequest: "64Mi", MemoryLimit: "256Mi"}, true
 	case ComponentTrustRegistry:
-		return ResourceProfile{CPURequest: "10m", CPULimit: "100m", MemoryRequest: "64Mi", MemoryLimit: "256Mi"}, true
+		return ResourceProfile{CPURequest: "10m", CPULimit: "100m", MemoryRequest: "32Mi", MemoryLimit: "128Mi"}, true
 	default:
 		return ResourceProfile{}, false
 	}
