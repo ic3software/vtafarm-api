@@ -36,6 +36,11 @@ func (h *SetupHandler) EnableTrustRegistry(c *gin.Context) {
 		h.enableTrustRegistry(c, s)
 	}
 }
+func (h *SetupHandler) AdminGetSessionTrustRegistry(c *gin.Context) {
+	if s := h.adminSession(c); s != nil {
+		c.JSON(http.StatusOK, registryJSON(s))
+	}
+}
 func (h *SetupHandler) AdminGetTrustRegistry(c *gin.Context) {
 	if s := h.platformSession(c); s != nil {
 		c.JSON(http.StatusOK, registryJSON(s))

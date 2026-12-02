@@ -2989,6 +2989,10 @@ paths:
           schema:
             type: string
             enum: [vta_only, full_stack]
+        - name: vta_name
+          in: query
+          description: Exact session name for an admin detail view. Platform sessions have a separate admin page.
+          schema: { type: string }
         - name: q
           in: query
           required: false
@@ -3374,7 +3378,76 @@ paths:
         "409": { description: Session is not running }
         "503": { description: Kubernetes is not configured }
 
+  /api/v1/admin/setup-sessions/{id}/config:
+    get:
+      summary: Read current component TOML
+      tags: [Admin]
+      security: [{ CookieAuthAdmin: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: component, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Read current component TOML
+          content:
+            application/json:
+              schema: { type: object, properties: { content: { type: string } } }
+        "404": { description: Session not found }
+
+  /api/v1/admin/setup-sessions/{id}/trust-registry:
+    get:
+      summary: Read session Trust Registry status
+      tags: [Admin]
+      security: [{ CookieAuthAdmin: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Read session Trust Registry status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrustRegistryState" }
+        "404": { description: Session not found }
+
   /api/v1/admin/setup-sessions/{id}:
+    get:
+      summary: Get setup session
+      description: Returns portal session details, plus the numeric session_number and owner label. Excludes the platform stack.
+      tags: [Admin]
+      security:
+        - CookieAuthAdmin: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            example: "ab12cd34"
+      responses:
+        "200":
+          description: Session state
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/GetSetupSessionResponse"
+                  - type: object
+                    required: [session_number, owner]
+                    properties:
+                      session_number: { type: integer }
+                      owner: { type: string }
+        "401":
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
     delete:
       summary: Delete any user's setup session
       description: |
@@ -4202,14 +4275,6 @@ paths:
         Admin-cookie twin of `GET /setup/{id}/logs`, differing only in the
         lookup: `vta_name` alone, with no `user_id` filter.
 
-        It exists for the platform stack. That session is owned by a
-        passkey-less system account, so nobody can ever hold its user cookie —
-        without this route the farm's own stack is the one session whose
-        provisioning nobody can watch.
-
-        `full_stack` only (501 otherwise): `vta_only`'s log sources key off
-        statuses no admin surface renders.
-
         Server-Sent Events, same shape as the user route — `data:` per line,
         an `error` event on failure, `done` when the stream ends.
       tags: [Admin]
@@ -4240,12 +4305,6 @@ paths:
                 $ref: "#/components/schemas/Error"
         "404":
           description: Session not found
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "501":
-          description: The session is vta_only
           content:
             application/json:
               schema:

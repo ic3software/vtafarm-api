@@ -143,6 +143,10 @@ func (h *SetupHandler) AdminListSessions(c *gin.Context) {
 	baseConditions := []string{"s.domain_type <> ?"}
 	queryArgs := make([]any, 0, 11)
 	queryArgs = append(queryArgs, model.DomainPlatform)
+	if name := c.Query("vta_name"); name != "" {
+		baseConditions = append(baseConditions, "s.vta_name = ?")
+		queryArgs = append(queryArgs, name)
+	}
 	if mode != "" {
 		baseConditions = append(baseConditions, "s.mode = ?")
 		queryArgs = append(queryArgs, mode)
@@ -351,34 +355,30 @@ SELECT
 	})
 }
 
+func (h *SetupHandler) AdminGetSession(c *gin.Context) {
+	session := h.findSession(c, h.db.Where("vta_name = ? AND domain_type <> ?", c.Param("id"), model.DomainPlatform))
+	if session == nil {
+		return
+	}
+	var owner model.User
+	if err := h.db.Select("email", "unique_id").First(&owner, session.UserID).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not load session owner"})
+		return
+	}
+	detail := h.sessionDetail(session)
+	detail["session_number"] = session.ID
+	detail["owner"] = owner.UniqueId
+	if owner.Email != nil {
+		detail["owner"] = *owner.Email
+	}
+	c.JSON(http.StatusOK, detail)
+}
+
 // AdminSessionLogs — GET /api/v1/admin/setup-sessions/:id/logs (admin only).
-//
-// The admin-cookie twin of GET /setup/:id/logs, differing only in the lookup:
-// vta_name alone, with no user_id filter. It exists because the platform stack
-// is owned by a passkey-less system account — nobody can ever hold that user's
-// cookie, so without this route the farm's own stack is the one session whose
-// provisioning nobody can watch.
 func (h *SetupHandler) AdminSessionLogs(c *gin.Context) {
-	publicID := c.Param("id")
-
-	var session model.SetupSession
-	if err := h.db.Where("vta_name = ?", publicID).First(&session).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
-		return
+	if session := h.adminSession(c); session != nil {
+		h.streamSessionLogs(c, session)
 	}
-
-	if h.k8s == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "k8s not configured"})
-		return
-	}
-	if !session.IsFullStack() {
-		// vta_only's log sources are keyed to statuses the admin panel has no
-		// view for; there is no caller for it and no reason to duplicate it.
-		c.JSON(http.StatusNotImplemented, gin.H{"error": "admin log streaming covers full_stack sessions only"})
-		return
-	}
-
-	h.logsFullStack(c, &session)
 }
 
 // AdminDeleteSession — DELETE /api/v1/admin/setup-sessions/:id (admin only).
