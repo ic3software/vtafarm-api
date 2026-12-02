@@ -85,9 +85,16 @@ func NewSetupHandler(
 	}
 }
 
+func cloudflareSetupError(err error, operation string) (int, error) {
+	if errors.Is(err, cloudflare.ErrAccessDenied) {
+		return http.StatusFailedDependency, errors.New("Cloudflare denied DNS access. Please contact your administrator to check the API token permissions and allowed IP addresses.")
+	}
+	return http.StatusBadGateway, fmt.Errorf("%s: %w", operation, err)
+}
+
 func (h *SetupHandler) cfRequired(c *gin.Context) bool {
 	if h.cf == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "cloudflare not configured"})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Cloudflare DNS is not configured. Please contact your administrator to check the DNS settings."})
 		return false
 	}
 	return true
@@ -100,7 +107,8 @@ func (h *SetupHandler) Validate(c *gin.Context) {
 	}
 
 	if err := h.cf.VerifyZone(c.Request.Context()); err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "cloudflare connectivity failed: " + err.Error()})
+		status, err := cloudflareSetupError(err, "cloudflare connectivity failed")
+		c.JSON(status, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -388,7 +396,8 @@ func (h *SetupHandler) createManagedVtaOnlySession(
 
 	recordID, err := h.cf.CreateARecord(ctx, fqdn, h.ingressIP)
 	if err != nil {
-		return nil, http.StatusBadGateway, fmt.Errorf("failed to create DNS record: %w", err)
+		status, err := cloudflareSetupError(err, "failed to create DNS record")
+		return nil, status, err
 	}
 
 	session := &model.SetupSession{

@@ -13,6 +13,8 @@ import (
 
 const baseURL = "https://api.cloudflare.com/client/v4"
 
+var ErrAccessDenied = errors.New("cloudflare: access denied")
+
 type Client struct {
 	apiToken string
 	zoneID   string
@@ -67,6 +69,16 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 	return c.http.Do(req)
 }
 
+func decodeResponse[T any](resp *http.Response, result *apiResponse[T]) error {
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return ErrAccessDenied
+	}
+	if err := json.NewDecoder(resp.Body).Decode(result); err != nil {
+		return err
+	}
+	return cfError(result.Success, result.Errors)
+}
+
 // VerifyZone checks that the API token can read the configured zone.
 func (c *Client) VerifyZone(ctx context.Context) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
@@ -81,10 +93,7 @@ func (c *Client) VerifyZone(ctx context.Context) error {
 	defer resp.Body.Close()
 
 	var result apiResponse[json.RawMessage]
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return err
-	}
-	return cfError(result.Success, result.Errors)
+	return decodeResponse(resp, &result)
 }
 
 // CreateARecord creates a proxied A record and returns its Cloudflare record ID.
@@ -113,10 +122,7 @@ func (c *Client) CreateARecord(ctx context.Context, name, ip string) (string, er
 	defer resp.Body.Close()
 
 	var result apiResponse[DNSRecord]
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", err
-	}
-	if err := cfError(result.Success, result.Errors); err != nil {
+	if err := decodeResponse(resp, &result); err != nil {
 		return "", err
 	}
 	return result.Result.ID, nil
