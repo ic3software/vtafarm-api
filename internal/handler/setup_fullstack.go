@@ -147,7 +147,8 @@ func (h *SetupHandler) createFullStack(c *gin.Context, req createSetupRequest, d
 			rec, err := h.cf.CreateARecord(c.Request.Context(), host.fqdn, h.ingressIP)
 			if err != nil {
 				rollback()
-				c.JSON(http.StatusBadGateway, gin.H{"error": "failed to create DNS record (" + host.label + "): " + err.Error()})
+				status, err := cloudflareSetupError(err, "failed to create DNS record ("+host.label+")")
+				c.JSON(status, gin.H{"error": err.Error()})
 				return
 			}
 			created = append(created, rec)

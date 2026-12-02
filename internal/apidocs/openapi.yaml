@@ -5811,6 +5811,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "424":
+          description: Cloudflare denied zone access. Ask an administrator to check the API token permissions and allowed IP addresses.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "502":
           description: Cloudflare connectivity failed
           content:
@@ -6103,6 +6109,12 @@ paths:
                 $ref: "#/components/schemas/Error"
         "422":
           description: Cluster ingress IP not configured or a custom DID does not resolve
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "424":
+          description: Cloudflare denied DNS access. Ask an administrator to check the API token permissions and allowed IP addresses.
           content:
             application/json:
               schema:

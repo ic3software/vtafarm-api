@@ -592,7 +592,7 @@ provisioning. The owner also manages any ACL needed for later VTA DID updates.
 
 `POST /api/v1/setup/validate` is a server-side pre-flight — it takes **no form fields**:
 
-1. Cloudflare is configured (`503` if not) and `VerifyZone` succeeds (`502` on failure)
+1. Cloudflare is configured (`503` if not) and `VerifyZone` succeeds (`424` if Cloudflare denies access, `502` for other upstream errors)
 2. `CLUSTER_INGRESS_IP` is non-empty (`422` if not)
 
 `POST /api/v1/setup` then validates the body:
