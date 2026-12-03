@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/ic3software/vtafarm-api/internal/k8s"
+	"github.com/ic3software/vtafarm-api/internal/middleware"
 	"github.com/ic3software/vtafarm-api/internal/model"
 	"github.com/ic3software/vtafarm-api/internal/publicid"
 	"github.com/ic3software/vtafarm-api/internal/testutil"
@@ -140,6 +142,13 @@ func TestAdminListSessionsSearchAndModeFilter(t *testing.T) {
 			t.Fatalf("GET ?%s = %+v, want only %s", query, response, want)
 		}
 		return response
+	}
+
+	assertOne("vta_name=North-Star", "North-Star")
+	for _, name := range []string{"Star", "platform-stack"} {
+		if got := request("vta_name=" + name); got.Total != 0 || len(got.Items) != 0 {
+			t.Fatalf("unexpected session for exact lookup %q: %+v", name, got)
+		}
 	}
 
 	unfiltered := request("")
@@ -399,5 +408,40 @@ func TestAdminListSessionsRejectsInvalidSearch(t *testing.T) {
 	h.AdminListSessions(c)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("long q returned %d, want 400", w.Code)
+	}
+}
+
+func TestAdminSessionDetailMatchesOwner(t *testing.T) {
+	db := testutil.Postgres(t)
+	h := &SetupHandler{db: db}
+	for _, mode := range []string{model.ModeVtaOnly, model.ModeFullStack} {
+		t.Run(mode, func(t *testing.T) {
+			session := testutil.SetupSession(t, db, mode)
+			router := gin.New()
+			router.GET("/owner/:id", func(c *gin.Context) { c.Set(middleware.ContextUserID, session.UserID) }, h.Get)
+			router.GET("/admin/:id", h.AdminGetSession)
+			get := func(path string) map[string]any {
+				t.Helper()
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+				if w.Code != http.StatusOK {
+					t.Fatalf("GET %s returned %d", path, w.Code)
+				}
+				var response map[string]any
+				if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+					t.Fatal(err)
+				}
+				return response
+			}
+			admin := get("/admin/" + session.VtaName)
+			if admin["session_number"] != float64(session.ID) || admin["owner"] == nil {
+				t.Fatal("missing admin session metadata")
+			}
+			delete(admin, "session_number")
+			delete(admin, "owner")
+			if !reflect.DeepEqual(admin, get("/owner/"+session.VtaName)) {
+				t.Fatal("admin and owner session details differ")
+			}
+		})
 	}
 }

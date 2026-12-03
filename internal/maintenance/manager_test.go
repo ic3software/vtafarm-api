@@ -15,7 +15,7 @@ func TestMaintenanceAdmissionAndTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := model.Admin{UniqueId: "maintenance-admin"}
+	admin := model.Admin{UniqueId: "maintadm"}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestDurableWorkflowBlocksMaintenance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := model.Admin{UniqueId: "maintenance-admin"}
+	admin := model.Admin{UniqueId: "maintadm"}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -245,10 +245,10 @@ func (h *SetupHandler) createFullStack(c *gin.Context, req createSetupRequest, d
 	})
 }
 
-// getFullStack implements GET /api/v1/setup/:id's full_stack response shape
+// fullStackDetail builds the shared full_stack response
 // (design §12) — four URLs, the collected DIDs, the reveal-once admin keys and
 // VTC install credentials, and the two ack flags.
-func (h *SetupHandler) getFullStack(c *gin.Context, session *model.SetupSession) {
+func (h *SetupHandler) fullStackDetail(session *model.SetupSession) gin.H {
 	urls := gin.H{
 		"vta":      session.PublicURL(),
 		"mediator": "https://" + session.MediatorFQDN(),
@@ -316,7 +316,7 @@ func (h *SetupHandler) getFullStack(c *gin.Context, session *model.SetupSession)
 	if failedStage := session.FailureStage(); failedStage != "" {
 		resp["failed_stage"] = failedStage
 	}
-	c.JSON(http.StatusOK, resp)
+	return resp
 }
 
 // deleteFullStack implements the full_stack branch of DELETE

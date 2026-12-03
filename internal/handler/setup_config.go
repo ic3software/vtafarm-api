@@ -72,7 +72,13 @@ func (h *SetupHandler) ApplyStackConfigs(c *gin.Context) {
 	}
 }
 
-// Admin variants deliberately resolve only the platform stack. General admins
+func (h *SetupHandler) AdminGetSessionConfig(c *gin.Context) {
+	if session := h.adminSession(c); session != nil {
+		h.getStackConfigs(c, session)
+	}
+}
+
+// The writable admin editor deliberately resolves only the platform stack. General admins
 // do not gain a TOML editor for customer stacks through this feature.
 func (h *SetupHandler) AdminGetPlatformStackConfigs(c *gin.Context) {
 	if session := h.platformSession(c); session != nil {

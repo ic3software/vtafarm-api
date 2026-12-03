@@ -777,18 +777,14 @@ func (h *SetupHandler) List(c *gin.Context) {
 
 // GET /api/v1/setup/:id
 func (h *SetupHandler) Get(c *gin.Context) {
-	publicID := c.Param("id")
-	userID := c.MustGet(middleware.ContextUserID).(uint)
-
-	var session model.SetupSession
-	if err := h.db.Where("vta_name = ? AND user_id = ?", publicID, userID).First(&session).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
-		return
+	if session := h.userSession(c); session != nil {
+		c.JSON(http.StatusOK, h.sessionDetail(session))
 	}
+}
 
+func (h *SetupHandler) sessionDetail(session *model.SetupSession) gin.H {
 	if session.IsFullStack() {
-		h.getFullStack(c, &session)
-		return
+		return h.fullStackDetail(session)
 	}
 
 	resp := gin.H{
@@ -815,8 +811,8 @@ func (h *SetupHandler) Get(c *gin.Context) {
 	if failedStage := session.FailureStage(); failedStage != "" {
 		resp["failed_stage"] = failedStage
 	}
-	h.describeConnection(resp, &session)
-	c.JSON(http.StatusOK, resp)
+	h.describeConnection(resp, session)
+	return resp
 }
 
 // describeConnection adds which DID host a vta_only session uses.
@@ -1081,22 +1077,19 @@ func (h *SetupHandler) cleanupPoolSession(ctx context.Context, sessionID uint) e
 
 // GET /api/v1/setup/:id/logs
 func (h *SetupHandler) Logs(c *gin.Context) {
-	publicID := c.Param("id")
-	userID := c.MustGet(middleware.ContextUserID).(uint)
-
-	var session model.SetupSession
-	if err := h.db.Where("vta_name = ? AND user_id = ?", publicID, userID).First(&session).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
-		return
+	if session := h.userSession(c); session != nil {
+		h.streamSessionLogs(c, session)
 	}
+}
 
+func (h *SetupHandler) streamSessionLogs(c *gin.Context, session *model.SetupSession) {
 	if h.k8s == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "k8s not configured"})
 		return
 	}
 
 	if session.IsFullStack() {
-		h.logsFullStack(c, &session)
+		h.logsFullStack(c, session)
 		return
 	}
 
