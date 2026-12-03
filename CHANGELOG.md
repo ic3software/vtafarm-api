@@ -1,5 +1,28 @@
 # Changelog
 
+## [v0.23.2] - 2026-12-03
+
+### Added
+
+- Administrators can filter tenant sessions by exact VTA name, retrieve a
+  session's owner, configuration, and Trust Registry details, and stream
+  setup logs for VTA-only sessions as well as Full Stack sessions.
+
+### Changed
+
+- New workloads use factory memory requests of 32 MiB for VTA, DID Hosting,
+  and Trust Registry, with a 128 MiB limit for Trust Registry. The migration
+  updates only defaults that still match the previous factory memory settings
+  and preserves existing workloads.
+- Updated the Trust Tasks libraries and Kubernetes Go dependencies.
+
+### Fixed
+
+- Public Platform Stack status checks retry once after a transport error and
+  log the result of an in-cluster probe if the public check still fails.
+- When Cloudflare denies DNS access during setup, the error message directs
+  administrators to check the API token permissions and allowed IP addresses.
+
 ## [v0.23.1] - 2026-11-27
 
 ### Fixed
