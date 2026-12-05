@@ -4098,6 +4098,29 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /api/v1/admin/setup-sessions/{id}/components/{component}/restart:
+    post:
+      summary: Restart one service in a running session as an administrator
+      description: |
+        Accepts a customer session or the platform stack by its vta_name.
+        Restarts the selected service with its current configuration and waits for
+        replacement pods to become ready. Active session operations can return a conflict.
+      tags: [Admin]
+      security: [{ CookieAuthAdmin: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: component, in: path, required: true, schema: { type: string, enum: [vta, mediator, dids, vtc, trust-registry] } }
+      responses:
+        "204": { description: Replacement pods are ready }
+        "400": { description: Service unavailable for this session }
+        "401": { description: Authentication required }
+        "403": { description: Administrator role required }
+        "404": { description: Session not found }
+        "409": { description: Session is not running or a conflicting operation is in progress }
+        "502": { description: Kubernetes restart or readiness check failed }
+        "503": { description: Kubernetes or workflow admission unavailable }
+        "504": { description: Timed out waiting for replacement pods }
+
   /api/v1/admin/setup-sessions/{id}/recover:
     post:
       summary: Recover a failed deployment (admin)

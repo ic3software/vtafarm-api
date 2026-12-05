@@ -250,6 +250,7 @@ func Setup(
 		adminAuth.GET("/admin/setup-sessions/:id/incidents/:incident_id", sh.AdminGetSessionIncident)
 		adminAuth.GET("/admin/setup-sessions/:id/incidents/:incident_id/logs", sh.AdminSessionIncidentLogs)
 		adminAuth.POST("/admin/setup-sessions/:id/recover", workflow("vta_recovery", true), sh.AdminRecoverSession)
+		adminAuth.POST("/admin/setup-sessions/:id/components/:component/restart", workflow("service_restart", true), sh.AdminRestartService)
 		adminAuth.GET("/admin/setup-sessions/:id/resources", sh.AdminSessionResources)
 		adminAuth.PUT("/admin/setup-sessions/resources", workflow("resource_update", true), sh.AdminApplySessionResources)
 		adminAuth.POST("/admin/load-tests", workflow("load_test_create", true), sh.AdminCreateLoadTest)
