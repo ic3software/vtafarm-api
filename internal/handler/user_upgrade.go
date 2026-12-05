@@ -185,8 +185,12 @@ func (h *UpgradeHandler) CreateForSession(c *gin.Context) {
 				Status:    model.UpgradeTaskPending,
 			}
 		}
-		return tx.Create(&tasks).Error
+		return createUpgradeTasks(tx, tasks)
 	})
+	if errors.Is(err, errAclJobBusy) {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create upgrade"})
 		return

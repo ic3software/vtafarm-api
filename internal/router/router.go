@@ -404,6 +404,7 @@ func Setup(
 		userAuth.GET("/setup/:id/incidents/:incident_id/logs", sh.SessionIncidentLogs)
 		userAuth.GET("/setup/:id/trust-registry", sh.GetTrustRegistry)
 		userAuth.POST("/setup/:id/trust-registry", workflow("trust_registry", false), sh.EnableTrustRegistry)
+		userAuth.POST("/setup/:id/components/:component/restart", workflow("service_restart", false), sh.RestartService)
 		userAuth.POST("/setup/:id/recover", workflow("vta_recovery", false), sh.RecoverSession)
 		userAuth.DELETE("/setup/:id", workflow("vta_delete", false), sh.Delete)
 		userAuth.GET("/setup/:id/logs", sh.Logs)

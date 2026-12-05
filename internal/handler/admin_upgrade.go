@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -194,8 +196,12 @@ func (h *UpgradeHandler) Create(c *gin.Context) {
 				Status:    model.UpgradeTaskPending,
 			}
 		}
-		return tx.Create(&tasks).Error
+		return createUpgradeTasks(tx, tasks)
 	})
+	if errors.Is(err, errAclJobBusy) {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create upgrade batch"})
 		return
@@ -208,6 +214,30 @@ func (h *UpgradeHandler) Create(c *gin.Context) {
 		"targets": targetItems,
 		"skipped": skipped,
 	})
+}
+
+// Lock the same lease rows a restart claims until the pending tasks commit.
+// Whichever operation arrives second then sees either the lease or the tasks.
+func createUpgradeTasks(tx *gorm.DB, tasks []model.UpgradeTask) error {
+	ids := make([]uint, 0, len(tasks))
+	for _, task := range tasks {
+		ids = append(ids, task.SessionID)
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	result := tx.Exec(`
+		INSERT INTO vta_acl_snapshots (session_id)
+		SELECT id FROM setup_sessions WHERE id IN ? ORDER BY id
+		ON CONFLICT (session_id) DO UPDATE SET maintenance_started_at = NULL
+		WHERE vta_acl_snapshots.maintenance_started_at IS NULL
+		   OR vta_acl_snapshots.maintenance_started_at <= ?`, ids, time.Now().Add(-aclJobStale))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != int64(len(ids)) {
+		return errAclJobBusy
+	}
+	return tx.Create(&tasks).Error
 }
 
 // resolveTargets turns the request's selection into concrete (session,
