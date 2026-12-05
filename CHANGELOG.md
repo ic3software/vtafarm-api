@@ -1,5 +1,18 @@
 # Changelog
 
+## [v0.23.3] - 2026-12-05
+
+### Added
+
+- Session owners and administrators can restart an individual service in a
+  running session. The API waits for the replacement pod to become ready
+  and rejects restart requests during an upgrade or rollback.
+
+### Fixed
+
+- VTAs activated from a pool can restart after another device is added.
+  The activation check uses the original provisioning request.
+
 ## [v0.23.2] - 2026-12-03
 
 ### Added
