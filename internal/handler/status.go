@@ -16,9 +16,11 @@ import (
 	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
 
+	"github.com/ic3software/vtafarm-api/internal/dnscheck"
 	"github.com/ic3software/vtafarm-api/internal/k8s"
 	"github.com/ic3software/vtafarm-api/internal/model"
 	"github.com/ic3software/vtafarm-api/internal/vault"
+	"github.com/ic3software/vtafarm-api/internal/webvh"
 )
 
 const (
@@ -131,9 +133,10 @@ func NewStatusHandler(db *gorm.DB, k8sClient *k8s.Client, cfg StatusConfig) *Sta
 			return http.ErrUseLastResponse
 		},
 	}
+	publicClient := webvh.NewPublicHTTPClient(statusProbeTimeout, dnscheck.New().LookupIPAddr)
 	return &StatusHandler{
 		checks: &livePublicStatusChecks{
-			db: db, k8s: k8sClient, cfg: cfg, http: client,
+			db: db, k8s: k8sClient, cfg: cfg, http: publicClient, internalHTTP: client,
 		},
 		timeout: statusOverallTimeout,
 		now:     time.Now,
@@ -172,10 +175,11 @@ func (h *StatusHandler) respond(c *gin.Context, component string, components any
 }
 
 type livePublicStatusChecks struct {
-	db   *gorm.DB
-	k8s  *k8s.Client
-	cfg  StatusConfig
-	http *http.Client
+	db           *gorm.DB
+	k8s          *k8s.Client
+	cfg          StatusConfig
+	http         *http.Client
+	internalHTTP *http.Client
 
 	// Zero means the package constants; tests shorten them.
 	attemptTimeout    time.Duration
@@ -403,7 +407,7 @@ func (h *livePublicStatusChecks) probeFailed(ctx context.Context, component stri
 	if internalTarget != "" && ctx.Err() == nil {
 		diagCtx, cancel := context.WithTimeout(ctx, durationOr(h.diagnosticTimeout, statusDiagnosticTimeout))
 		start := time.Now()
-		if internalErr := h.probe(diagCtx, internalTarget); internalErr != nil {
+		if internalErr := probeHTTP(diagCtx, h.internalHTTP, internalTarget); internalErr != nil {
 			internal = "failed: " + internalErr.Error()
 		} else {
 			internal = fmt.Sprintf("ok in %dms", time.Since(start).Milliseconds())
@@ -420,13 +424,17 @@ type statusHTTPError struct{ code int }
 func (e *statusHTTPError) Error() string { return fmt.Sprintf("HTTP %d", e.code) }
 
 func (h *livePublicStatusChecks) probe(ctx context.Context, target string) error {
+	return probeHTTP(ctx, h.http, target)
+}
+
+func probeHTTP(ctx context.Context, client *http.Client, target string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "vtafarm-api-status/1")
-	resp, err := h.http.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("request: %w", err)
 	}

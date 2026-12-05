@@ -232,6 +232,7 @@ func captureLog(t *testing.T) *bytes.Buffer {
 func retryTestChecks(client *http.Client) *livePublicStatusChecks {
 	return &livePublicStatusChecks{
 		http:              client,
+		internalHTTP:      client,
 		attemptTimeout:    100 * time.Millisecond,
 		retryDelay:        time.Millisecond,
 		diagnosticTimeout: 500 * time.Millisecond,

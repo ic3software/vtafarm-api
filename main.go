@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/ic3software/vtafarm-api/internal/database"
 	"github.com/ic3software/vtafarm-api/internal/didhosting"
 	"github.com/ic3software/vtafarm-api/internal/ghcr"
+	"github.com/ic3software/vtafarm-api/internal/internaldns"
 	"github.com/ic3software/vtafarm-api/internal/k8s"
 	"github.com/ic3software/vtafarm-api/internal/router"
 	"github.com/ic3software/vtafarm-api/internal/setup"
@@ -32,6 +34,24 @@ func main() {
 	db, err := database.Connect(cfg)
 	if err != nil {
 		log.Fatalf("database connect: %v", err)
+	}
+
+	if len(os.Args) == 2 && os.Args[1] == "preview-internal-dns" {
+		client, err := k8s.NewClient(cfg)
+		if err != nil {
+			log.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		routes, err := internaldns.Preview(ctx, db, client)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("NAMESPACE\tSERVICE\tHOST\tROUTE")
+		for _, route := range routes {
+			fmt.Printf("%s\t%s\t%s\t%s\n", route.Namespace, route.Service, route.Host, route.Via)
+		}
+		return
 	}
 
 	if err := database.Migrate(cfg); err != nil {
@@ -99,6 +119,23 @@ func main() {
 	defer stopWorkers()
 	var orch *setup.Orchestrator
 	if k8sClient != nil {
+		go func() {
+			ticker := time.NewTicker(time.Minute)
+			defer ticker.Stop()
+			for {
+				ctx, cancel := context.WithTimeout(workerCtx, 45*time.Second)
+				err := internaldns.Sync(ctx, db, k8sClient)
+				cancel()
+				if err != nil {
+					log.Printf("internal DNS sync: %v", err)
+				}
+				select {
+				case <-workerCtx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
 		orch = setup.NewOrchestrator(db, k8sClient, vaultClient, cfg.Vault.VTAAddr, dhFactory,
 			cfg.ClusterIngressIP, cfg.ACMEClusterIssuer, cfg.VTAClaim.TrustTaskBase)
 		if cfg.OrchestratorResume {
