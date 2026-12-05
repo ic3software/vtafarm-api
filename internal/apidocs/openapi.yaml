@@ -6774,6 +6774,28 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /api/v1/setup/{id}/components/{component}/restart:
+    post:
+      summary: Restart one service in the caller's running session
+      description: |
+        Recreates the selected service's pods using the current image and configuration.
+        VTA-only sessions support vta. Full stacks also support mediator, dids, vtc,
+        and trust-registry when active. Waits up to three minutes for replacement pods.
+      tags: [User]
+      security: [{ CookieAuthUser: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: component, in: path, required: true, schema: { type: string, enum: [vta, mediator, dids, vtc, trust-registry] } }
+      responses:
+        "204": { description: The replacement pods are ready }
+        "400": { description: Service is unavailable for this session }
+        "401": { description: Authentication required }
+        "404": { description: Session not found or owned by another user }
+        "409": { description: Session is not running or another operation is in progress }
+        "502": { description: Kubernetes restart or readiness check failed }
+        "503": { description: Farm maintenance or Kubernetes unavailable }
+        "504": { description: Timed out waiting for replacement pods }
+
   /api/v1/setup/{id}/recover:
     post:
       summary: Recover the caller's failed deployment
