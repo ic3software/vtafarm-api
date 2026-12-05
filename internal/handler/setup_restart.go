@@ -14,10 +14,18 @@ import (
 )
 
 func (h *SetupHandler) RestartService(c *gin.Context) {
-	session := h.userSession(c)
-	if session == nil {
-		return
+	if session := h.userSession(c); session != nil {
+		h.restartService(c, session)
 	}
+}
+
+func (h *SetupHandler) AdminRestartService(c *gin.Context) {
+	if session := h.adminSession(c); session != nil {
+		h.restartService(c, session)
+	}
+}
+
+func (h *SetupHandler) restartService(c *gin.Context, session *model.SetupSession) {
 	release, err := h.acquireSessionMaintenance(session.ID)
 	if err != nil {
 		if errors.Is(err, errAclJobBusy) {
