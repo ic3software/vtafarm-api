@@ -10,6 +10,7 @@ import (
 	"github.com/ic3software/vtafarm-api/internal/connection"
 	"github.com/ic3software/vtafarm-api/internal/model"
 	"github.com/ic3software/vtafarm-api/internal/setup"
+	"gorm.io/gorm"
 )
 
 // PoolActivationGate is polled only by the prewarmed VTA init container. It
@@ -40,12 +41,12 @@ func (h *PoolHandler) PoolActivationGate(c *gin.Context) {
 	}
 	namespace := h.setup.k8s.UserNamespace(strconv.FormatUint(uint64(session.UserID), 10))
 
-	claim, err := connection.Current(h.db.WithContext(c.Request.Context()), sessionID)
+	claim, err := poolActivationClaim(h.db.WithContext(c.Request.Context()), sessionID, activationID)
 	if err != nil {
 		c.Status(http.StatusServiceUnavailable)
 		return
 	}
-	if claim == nil || setup.PoolActivationID(sessionID, claim.ID) != activationID {
+	if claim == nil {
 		c.Status(http.StatusGone)
 		return
 	}
@@ -85,4 +86,21 @@ func (h *PoolHandler) PoolActivationGate(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusOK)
+}
+
+func poolActivationClaim(db *gorm.DB, sessionID uint, activationID string) (*model.MobileConnection, error) {
+	// Existing Deployment URLs contain a hash of the original provisioning request ID.
+	var claims []model.MobileConnection
+	err := db.Select("id", "status", "confirm_by", "confirmed_at", "admin_did").
+		Where("session_id = ? AND operation = ?", sessionID, connection.OperationProvisionVTA).
+		Find(&claims).Error
+	if err != nil {
+		return nil, err
+	}
+	for i := range claims {
+		if setup.PoolActivationID(sessionID, claims[i].ID) == activationID {
+			return &claims[i], nil
+		}
+	}
+	return nil, nil
 }
