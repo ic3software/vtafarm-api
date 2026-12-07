@@ -56,6 +56,17 @@ func NewResolverWithIPLookup(timeout time.Duration, lookup func(context.Context,
 	if lookup == nil {
 		lookup = net.DefaultResolver.LookupIPAddr
 	}
+	return &Resolver{
+		client:           NewPublicHTTPClient(timeout, lookup),
+		lookupIP:         lookup,
+		maxResponseBytes: DefaultMaxResponseBytes,
+		now:              time.Now,
+		clockSkew:        didresolver.DefaultClockSkew,
+	}
+}
+
+// NewPublicHTTPClient validates the resolved peer at dial time and verifies TLS against the original hostname.
+func NewPublicHTTPClient(timeout time.Duration, lookup func(context.Context, string) ([]net.IPAddr, error)) *http.Client {
 	dialer := &net.Dialer{Timeout: timeout}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
@@ -74,21 +85,15 @@ func NewResolverWithIPLookup(timeout time.Duration, lookup func(context.Context,
 			}
 			return dialer.DialContext(ctx, network, net.JoinHostPort(resolved.IP.String(), port))
 		}
-		return nil, errors.New("DID host has no public IP address")
+		return nil, errors.New("host has no public IP address")
 	}
 
-	return &Resolver{
-		client: &http.Client{
-			Timeout:   timeout,
-			Transport: transport,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
 		},
-		lookupIP:         lookup,
-		maxResponseBytes: DefaultMaxResponseBytes,
-		now:              time.Now,
-		clockSkew:        didresolver.DefaultClockSkew,
 	}
 }
 
