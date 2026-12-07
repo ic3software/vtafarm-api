@@ -1,5 +1,22 @@
 # Changelog
 
+## [v0.23.4] - 2026-12-07
+
+### Added
+
+- The API updates CoreDNS rules every minute to route mediator and VTC
+  hostnames for running Full Stack sessions through Traefik inside the cluster.
+  The Helm chart grants the API access to read and update the existing
+  `vtafarm-internal-dns` ConfigMap in `kube-system`.
+- The API's read-only `preview-internal-dns` command lists the expected DNS
+  route for each matching service in running Full Stack sessions.
+
+### Changed
+
+- Public Platform Stack status checks resolve hostnames through public DNS
+  and connect to public IP addresses. In-cluster diagnostic probes use
+  cluster DNS.
+
 ## [v0.23.3] - 2026-12-05
 
 ### Added
