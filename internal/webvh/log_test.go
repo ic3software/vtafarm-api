@@ -102,11 +102,11 @@ func TestHostingBaseURLRequiresRootDID(t *testing.T) {
 
 func TestPublicAddressPolicy(t *testing.T) {
 	for _, private := range []string{"127.0.0.1", "10.0.0.1", "169.254.1.1", "192.0.2.1", "::1", "fc00::1", "2001:db8::1"} {
-		if isPublicAddress(parseIP(t, private)) {
+		if IsPublicAddress(parseIP(t, private)) {
 			t.Fatalf("%s was considered public", private)
 		}
 	}
-	if !isPublicAddress(parseIP(t, "8.8.8.8")) || !isPublicAddress(parseIP(t, "2606:4700:4700::1111")) {
+	if !IsPublicAddress(parseIP(t, "8.8.8.8")) || !IsPublicAddress(parseIP(t, "2606:4700:4700::1111")) {
 		t.Fatal("public resolver addresses were rejected")
 	}
 }

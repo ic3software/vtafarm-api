@@ -144,7 +144,7 @@ Copy `.env.example` and adjust as needed:
 | `SIGN_IN_PORTAL_URL` | _(empty)_ | Exact public login URL advertised by the Farm DID's `SignInPortal` service; Keyring sign-in stays disabled when missing or mismatched |
 | `FARM_DISPLAY_NAME` | `VTA Farm` | Name Keyring shows during wallet approval |
 | `ORCHESTRATOR_RESUME` | `true` | Re-attach interrupted sessions, pools, and upgrades at startup. Set `false` locally — see [`docs/shared-dev-database.md`](docs/shared-dev-database.md) |
-| `CLUSTER_INGRESS_IP` | _(required)_ | External IP of the cluster's Traefik LoadBalancer |
+| `CLUSTER_INGRESS_IP` | _(required)_ | Public IPv4 address of the cluster's Traefik LoadBalancer, used by cluster DNS for full-stack ingress hostnames |
 | `CLOUDFLARE_API_TOKEN` | _(optional)_ | Required for VTA setup wizard |
 | `CLOUDFLARE_ZONE_ID` | _(optional)_ | Required for VTA setup wizard |
 | `KUBECONFIG` | _(empty)_ | Auto-detects `~/.kube/config` when empty |

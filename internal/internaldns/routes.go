@@ -4,6 +4,7 @@ package internaldns
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"sort"
 	"strings"
 
@@ -16,12 +17,13 @@ import (
 
 	"github.com/ic3software/vtafarm-api/internal/k8s"
 	"github.com/ic3software/vtafarm-api/internal/model"
+	"github.com/ic3software/vtafarm-api/internal/webvh"
 )
 
 const (
-	configMap = "vtafarm-internal-dns"
-	rulesKey  = "farm.rules"
-	traefik   = "rke2-traefik.kube-system.svc.cluster.local"
+	configMap  = "vtafarm-internal-dns"
+	rulesKey   = "farm.rules"
+	serviceDNS = "service-dns"
 )
 
 type Route struct {
@@ -33,13 +35,17 @@ type Route struct {
 
 // Preview cross-checks the database's assigned host with a live Farm backend.
 // An Ingress in a user namespace cannot nominate an arbitrary cluster-wide name.
-func Preview(ctx context.Context, db *gorm.DB, client *k8s.Client) ([]Route, error) {
+func Preview(ctx context.Context, db *gorm.DB, client *k8s.Client, ingressIP string) ([]Route, error) {
+	ip, err := netip.ParseAddr(ingressIP)
+	if err != nil || !ip.Is4() || !webvh.IsPublicAddress(ip.AsSlice()) {
+		return nil, fmt.Errorf("CLUSTER_INGRESS_IP must be a public ingress IPv4 address")
+	}
 	var sessions []model.SetupSession
-	if err := db.WithContext(ctx).Select("id", "user_id", "domain", "mediator_subdomain", "dids_subdomain", "vtc_subdomain").
+	if err := db.WithContext(ctx).Select("id", "user_id", "domain", "subdomain", "mediator_subdomain", "dids_subdomain", "vtc_subdomain").
 		Where("mode = ? AND status = ?", model.ModeFullStack, "running").Find(&sessions).Error; err != nil {
 		return nil, err
 	}
-	services, err := client.Kubernetes().CoreV1().Services("").List(ctx, meta.ListOptions{LabelSelector: "app in (fs-mediator,fs-dids,fs-vtc,fs-trust-registry),session-id"})
+	services, err := client.Kubernetes().CoreV1().Services("").List(ctx, meta.ListOptions{LabelSelector: "app in (fs-vta,fs-mediator,fs-dids,fs-vtc,fs-trust-registry),session-id"})
 	if err != nil {
 		return nil, err
 	}
@@ -47,10 +53,10 @@ func Preview(ctx context.Context, db *gorm.DB, client *k8s.Client) ([]Route, err
 	if err != nil {
 		return nil, err
 	}
-	return routes(sessions, client.UserNamespace, services.Items, ingresses.Items)
+	return routes(sessions, client.UserNamespace, services.Items, ingresses.Items, ip)
 }
 
-func routes(sessions []model.SetupSession, namespaceForUser func(string) string, services []core.Service, ingresses []networking.Ingress) ([]Route, error) {
+func routes(sessions []model.SetupSession, namespaceForUser func(string) string, services []core.Service, ingresses []networking.Ingress, ingressIP netip.Addr) ([]Route, error) {
 	svcByName := make(map[types.NamespacedName]core.Service)
 	for _, svc := range services {
 		svcByName[types.NamespacedName{Namespace: svc.Namespace, Name: svc.Name}] = svc
@@ -64,6 +70,7 @@ func routes(sessions []model.SetupSession, namespaceForUser func(string) string,
 	for _, s := range sessions {
 		ns := namespaceForUser(fmt.Sprint(s.UserID))
 		for _, component := range []struct{ kind, name, host string }{
+			{"vta", k8s.FSVtaName(s.ID), s.FQDN()},
 			{"mediator", k8s.FSMediatorName(s.ID), s.MediatorFQDN()},
 			{"dids", k8s.FSDidsName(s.ID), s.DidsFQDN()},
 			{"vtc", k8s.FSVtcName(s.ID), s.VtcFQDN()},
@@ -74,15 +81,12 @@ func routes(sessions []model.SetupSession, namespaceForUser func(string) string,
 			if !ok || svc.DeletionTimestamp != nil || svc.Spec.Type != core.ServiceTypeClusterIP || svc.Labels["session-id"] != fmt.Sprint(s.ID) || svc.Labels["app"] != "fs-"+component.kind {
 				continue
 			}
-			r := Route{Namespace: ns, Service: component.name, Host: component.host, Via: "traefik"}
+			r := Route{Namespace: ns, Service: component.name, Host: component.host, Via: ingressIP.String()}
 			if component.kind == "trust-registry" {
-				r.Host, r.Via = component.name+"."+ns+".svc.cluster.local", "service-dns"
+				r.Host, r.Via = component.name+"."+ns+".svc.cluster.local", serviceDNS
 			} else {
 				if len(validation.IsDNS1123Subdomain(r.Host)) != 0 || !matchesIngress(ingByName[key], r) {
 					continue
-				}
-				if component.kind == "dids" {
-					r.Via = "public-dns"
 				}
 			}
 			if seen[r.Host] {
@@ -114,23 +118,31 @@ func matchesIngress(ing networking.Ingress, r Route) bool {
 }
 
 func render(routes []Route) string {
-	var rewrites strings.Builder
+	var rules strings.Builder
 	for _, r := range routes {
-		if r.Via == "traefik" {
-			fmt.Fprintf(&rewrites, "rewrite name exact %s %s\n", r.Host, traefik)
+		if r.Via == serviceDNS {
+			continue
 		}
+		if rules.Len() == 0 {
+			// Only inline Farm entries belong in cluster DNS, never the CoreDNS pod's /etc/hosts.
+			rules.WriteString("hosts /dev/null {\n")
+		}
+		fmt.Fprintf(&rules, "    %s %s\n", r.Via, r.Host)
 	}
-	return rewrites.String()
+	if rules.Len() > 0 {
+		rules.WriteString("    ttl 30\n    no_reverse\n    reload 0s\n    fallthrough\n}\n")
+	}
+	return rules.String()
 }
 
-func Sync(ctx context.Context, db *gorm.DB, client *k8s.Client) error {
+func Sync(ctx context.Context, db *gorm.DB, client *k8s.Client, ingressIP string) error {
 	maps := client.Kubernetes().CoreV1().ConfigMaps("kube-system")
 	// Read before discovery so an older snapshot cannot overwrite a concurrent refresh.
 	cm, err := maps.Get(ctx, configMap, meta.GetOptions{})
 	if err != nil {
 		return err
 	}
-	routes, err := Preview(ctx, db, client)
+	routes, err := Preview(ctx, db, client, ingressIP)
 	if err != nil {
 		return err
 	}
