@@ -41,11 +41,11 @@ func Preview(ctx context.Context, db *gorm.DB, client *k8s.Client, ingressIP str
 		return nil, fmt.Errorf("CLUSTER_INGRESS_IP must be a public ingress IPv4 address")
 	}
 	var sessions []model.SetupSession
-	if err := db.WithContext(ctx).Select("id", "user_id", "domain", "subdomain", "mediator_subdomain", "dids_subdomain", "vtc_subdomain").
-		Where("mode = ? AND status = ?", model.ModeFullStack, "running").Find(&sessions).Error; err != nil {
+	if err := db.WithContext(ctx).Select("id", "mode", "user_id", "domain", "subdomain", "mediator_subdomain", "dids_subdomain", "vtc_subdomain").
+		Where("mode IN ? AND status = ?", []string{model.ModeFullStack, model.ModeVtaOnly}, "running").Find(&sessions).Error; err != nil {
 		return nil, err
 	}
-	services, err := client.Kubernetes().CoreV1().Services("").List(ctx, meta.ListOptions{LabelSelector: "app in (fs-vta,fs-mediator,fs-dids,fs-vtc,fs-trust-registry),session-id"})
+	services, err := client.Kubernetes().CoreV1().Services("").List(ctx, meta.ListOptions{LabelSelector: "app in (vta,fs-vta,fs-mediator,fs-dids,fs-vtc,fs-trust-registry),session-id"})
 	if err != nil {
 		return nil, err
 	}
@@ -54,6 +54,27 @@ func Preview(ctx context.Context, db *gorm.DB, client *k8s.Client, ingressIP str
 		return nil, err
 	}
 	return routes(sessions, client.UserNamespace, services.Items, ingresses.Items, ip)
+}
+
+type component struct {
+	app, name, host string
+}
+
+func sessionComponents(s model.SetupSession) []component {
+	switch s.Mode {
+	case model.ModeVtaOnly:
+		return []component{{"vta", k8s.VtaServiceName(s.ID), s.FQDN()}}
+	case model.ModeFullStack:
+		return []component{
+			{"fs-vta", k8s.FSVtaName(s.ID), s.FQDN()},
+			{"fs-mediator", k8s.FSMediatorName(s.ID), s.MediatorFQDN()},
+			{"fs-dids", k8s.FSDidsName(s.ID), s.DidsFQDN()},
+			{"fs-vtc", k8s.FSVtcName(s.ID), s.VtcFQDN()},
+			{"fs-trust-registry", k8s.FSTrustRegistryName(s.ID), ""},
+		}
+	default:
+		return nil
+	}
 }
 
 func routes(sessions []model.SetupSession, namespaceForUser func(string) string, services []core.Service, ingresses []networking.Ingress, ingressIP netip.Addr) ([]Route, error) {
@@ -69,20 +90,14 @@ func routes(sessions []model.SetupSession, namespaceForUser func(string) string,
 	seen := make(map[string]bool)
 	for _, s := range sessions {
 		ns := namespaceForUser(fmt.Sprint(s.UserID))
-		for _, component := range []struct{ kind, name, host string }{
-			{"vta", k8s.FSVtaName(s.ID), s.FQDN()},
-			{"mediator", k8s.FSMediatorName(s.ID), s.MediatorFQDN()},
-			{"dids", k8s.FSDidsName(s.ID), s.DidsFQDN()},
-			{"vtc", k8s.FSVtcName(s.ID), s.VtcFQDN()},
-			{"trust-registry", k8s.FSTrustRegistryName(s.ID), ""},
-		} {
+		for _, component := range sessionComponents(s) {
 			key := types.NamespacedName{Namespace: ns, Name: component.name}
 			svc, ok := svcByName[key]
-			if !ok || svc.DeletionTimestamp != nil || svc.Spec.Type != core.ServiceTypeClusterIP || svc.Labels["session-id"] != fmt.Sprint(s.ID) || svc.Labels["app"] != "fs-"+component.kind {
+			if !ok || svc.DeletionTimestamp != nil || svc.Spec.Type != core.ServiceTypeClusterIP || svc.Labels["session-id"] != fmt.Sprint(s.ID) || svc.Labels["app"] != component.app {
 				continue
 			}
 			r := Route{Namespace: ns, Service: component.name, Host: component.host, Via: ingressIP.String()}
-			if component.kind == "trust-registry" {
+			if component.app == "fs-trust-registry" {
 				r.Host, r.Via = component.name+"."+ns+".svc.cluster.local", serviceDNS
 			} else {
 				if len(validation.IsDNS1123Subdomain(r.Host)) != 0 || !matchesIngress(ingByName[key], r) {
