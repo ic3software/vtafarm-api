@@ -43,7 +43,7 @@ func main() {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		routes, err := internaldns.Preview(ctx, db, client)
+		routes, err := internaldns.Preview(ctx, db, client, cfg.ClusterIngressIP)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -124,7 +124,7 @@ func main() {
 			defer ticker.Stop()
 			for {
 				ctx, cancel := context.WithTimeout(workerCtx, 45*time.Second)
-				err := internaldns.Sync(ctx, db, k8sClient)
+				err := internaldns.Sync(ctx, db, k8sClient, cfg.ClusterIngressIP)
 				cancel()
 				if err != nil {
 					log.Printf("internal DNS sync: %v", err)

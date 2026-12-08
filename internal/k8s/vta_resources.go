@@ -51,7 +51,8 @@ func vtaDeploymentName(sessionID uint) string {
 	return fmt.Sprintf("vta-%d", sessionID)
 }
 
-func vtaServiceName(sessionID uint) string {
+// VtaServiceName returns the Service name for a VTA-only session.
+func VtaServiceName(sessionID uint) string {
 	return fmt.Sprintf("vta-%d", sessionID)
 }
 
@@ -644,7 +645,7 @@ func (c *Client) createVtaDeployment(ctx context.Context, ns string, sessionID u
 // CreateVtaService creates a ClusterIP Service for the VTA Deployment on port 8100.
 // Idempotent — AlreadyExists is ignored.
 func (c *Client) CreateVtaService(ctx context.Context, ns string, sessionID uint) error {
-	name := vtaServiceName(sessionID)
+	name := VtaServiceName(sessionID)
 	labels := map[string]string{
 		"app":        "vta",
 		"session-id": fmt.Sprintf("%d", sessionID),
@@ -679,7 +680,7 @@ func (c *Client) CreateVtaService(ctx context.Context, ns string, sessionID uint
 // Idempotent — AlreadyExists is ignored.
 func (c *Client) CreateVtaIngress(ctx context.Context, ns string, sessionID uint, fqdn string) error {
 	name := vtaDeploymentName(sessionID)
-	svcName := vtaServiceName(sessionID)
+	svcName := VtaServiceName(sessionID)
 	port := intstr.FromInt32(8100)
 	pathType := networkingv1.PathTypePrefix
 	ingressClass := IngressClass
@@ -773,7 +774,7 @@ func (c *Client) DeleteVtaResources(ctx context.Context, ns string, sessionID ui
 
 	_ = c.kube.AppsV1().Deployments(ns).Delete(ctx, vtaDeploymentName(sessionID), opts)
 	_ = c.kube.NetworkingV1().Ingresses(ns).Delete(ctx, vtaDeploymentName(sessionID), metav1.DeleteOptions{})
-	_ = c.kube.CoreV1().Services(ns).Delete(ctx, vtaServiceName(sessionID), metav1.DeleteOptions{})
+	_ = c.kube.CoreV1().Services(ns).Delete(ctx, VtaServiceName(sessionID), metav1.DeleteOptions{})
 	_ = c.kube.BatchV1().Jobs(ns).Delete(ctx, ProvisionJobName(sessionID), opts)
 	_ = c.kube.BatchV1().Jobs(ns).Delete(ctx, VtaACLJobName(sessionID), opts)
 	c.DeleteComponentJob(ctx, ns, FSJobConfigUpdate(sessionID))

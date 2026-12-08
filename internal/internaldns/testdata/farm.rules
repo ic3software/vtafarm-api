@@ -1,0 +1,10 @@
+hosts /dev/null {
+    8.8.8.8 dev-dids.example.test
+    8.8.8.8 dev-mediator.example.test
+    8.8.8.8 dev-vta.example.test
+    8.8.8.8 dev-vtc.example.test
+    ttl 30
+    no_reverse
+    reload 0s
+    fallthrough
+}

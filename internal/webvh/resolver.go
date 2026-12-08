@@ -80,7 +80,7 @@ func NewPublicHTTPClient(timeout time.Duration, lookup func(context.Context, str
 			return nil, err
 		}
 		for _, resolved := range addresses {
-			if !isPublicAddress(resolved.IP) {
+			if !IsPublicAddress(resolved.IP) {
 				continue
 			}
 			return dialer.DialContext(ctx, network, net.JoinHostPort(resolved.IP.String(), port))
@@ -142,7 +142,7 @@ func (r *Resolver) ResolveDocument(ctx context.Context, did string) ([]byte, err
 		return nil, errors.New("DID host has no addresses")
 	}
 	for _, address := range addresses {
-		if !isPublicAddress(address.IP) {
+		if !IsPublicAddress(address.IP) {
 			return nil, errors.New("DID host resolves to a non-public address")
 		}
 	}
@@ -251,7 +251,8 @@ var blockedAddressPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("2001:db8::/32"),
 }
 
-func isPublicAddress(ip net.IP) bool {
+// IsPublicAddress reports whether the DID resolver permits connections to ip.
+func IsPublicAddress(ip net.IP) bool {
 	address, ok := netip.AddrFromSlice(ip)
 	if !ok {
 		return false
