@@ -1,5 +1,25 @@
 # Changelog
 
+## [v0.23.5] - 2026-12-08
+
+### Breaking
+
+- Cluster DNS sync now requires `CLUSTER_INGRESS_IP` to be the ingress load
+  balancer's public IPv4 address. If the value is missing or invalid, the API
+  reports a sync error and keeps the existing DNS rules.
+
+### Fixed
+
+- Pods using cluster DNS now reach Full Stack mediator and VTC hostnames at
+  the public ingress IP. This lets VTAs resolve VTC room DIDs with the
+  public-only address policy and verify TLS against the original hostname.
+
+### Added
+
+- Cluster DNS also registers the VTA and DID hosting hostnames of running
+  Full Stack sessions and the VTA hostname of running VTA-only sessions.
+  `preview-internal-dns` shows the ingress IP for each registered hostname.
+
 ## [v0.23.4] - 2026-12-07
 
 ### Added
