@@ -252,6 +252,8 @@ func Setup(
 		adminAuth.POST("/admin/setup-sessions/:id/recover", workflow("vta_recovery", true), sh.AdminRecoverSession)
 		adminAuth.POST("/admin/setup-sessions/:id/components/:component/restart", workflow("service_restart", true), sh.AdminRestartService)
 		adminAuth.GET("/admin/setup-sessions/:id/resources", sh.AdminSessionResources)
+		adminAuth.GET("/admin/setup-sessions/:id/vta-volume", sh.AdminVTAVolume)
+		adminAuth.PATCH("/admin/setup-sessions/:id/vta-volume", workflow("resource_update", true), sh.AdminVTAVolume)
 		adminAuth.PUT("/admin/setup-sessions/resources", workflow("resource_update", true), sh.AdminApplySessionResources)
 		adminAuth.POST("/admin/load-tests", workflow("load_test_create", true), sh.AdminCreateLoadTest)
 		adminAuth.GET("/admin/load-tests", sh.AdminListLoadTests)
