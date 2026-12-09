@@ -247,3 +247,27 @@ func TestDeleteAllComponentJobsDeletesMediatorAdminReader(t *testing.T) {
 		t.Fatalf("unrelated Pod was deleted: %v", err)
 	}
 }
+
+func TestExpandExistingVTAVolume(t *testing.T) {
+	ctx := context.Background()
+	client := &Client{kube: fake.NewSimpleClientset()}
+	if err := client.CreateComponentPVC(ctx, "test", "vta", "1Gi"); err != nil {
+		t.Fatal(err)
+	}
+	view, err := client.VTAVolume(ctx, "test", "vta", nil)
+	if err != nil || view.Requested != "1Gi" || len(view.Options) != 1 || view.Options[0].Mi != 2048 {
+		t.Fatalf("import manually expanded claim: %+v, %v", view, err)
+	}
+	size := int64(2048)
+	for i := 0; i < 2; i++ {
+		view, err = client.VTAVolume(ctx, "test", "vta", &size)
+		if err != nil || view.Requested != "2Gi" || view.Capacity == "2Gi" || len(view.Options) != 0 {
+			t.Fatalf("request pending expansion: %+v, %v", view, err)
+		}
+	}
+	for _, size := range []int64{512, 400, 4096} {
+		if _, err := client.VTAVolume(ctx, "test", "vta", &size); !k8serrors.IsBadRequest(err) {
+			t.Errorf("requested %dMi: want rejection, got %v", size, err)
+		}
+	}
+}

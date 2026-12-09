@@ -29,7 +29,7 @@ rules:
     verbs: ["create", "delete"]
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
-    verbs: ["get", "list", "create", "delete", "watch"]
+    verbs: ["get", "list", "create", "delete", "watch", "patch"]
   - apiGroups: [""]
     resources: ["persistentvolumes"]
     verbs: ["get", "list", "watch"]
