@@ -208,8 +208,8 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/tinylib/msgp v1.6.4 h1:mOwYbyYDLPj35mkA2BjjYejgJk9BuHxDdvRnb6v2ZcQ=
 github.com/tinylib/msgp v1.6.4/go.mod h1:RSp0LW9oSxFut3KzESt5Voq4GVWyS+PSulT77roAqEA=
-github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go v0.15.1 h1:fl2n2pnW0dwkFzrdNtRHyjVPjOfX02xrQrYxsxklyeM=
-github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go v0.15.1/go.mod h1:sv4HcVXEQ+tRZXwqchE0/Fx35lIjtNCZbDbh1c1AJp4=
+github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go v0.15.10 h1:cryCLcx9VYZ3UHwOlwnSKQnNEHMR/EP8Lq0KoM9rHvM=
+github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go v0.15.10/go.mod h1:sv4HcVXEQ+tRZXwqchE0/Fx35lIjtNCZbDbh1c1AJp4=
 github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go/proof v0.3.0 h1:7BKzWizePIybBTZLXtaMKfbn0xFIefbxUb7C8FjVqdI=
 github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go/proof v0.3.0/go.mod h1:r6r4uUfqrDfk+cTim/lgXKX37qzJP/coYhCunoi9a9Y=
 github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go/specs v0.3.1 h1:Zlo314qXJkdD8aDH5h7YZyPpltwke+DFVpp1uqlAyGk=
