@@ -63,3 +63,22 @@ func TestSessionWorkloadTargets(t *testing.T) {
 		t.Fatalf("full_stack targets = %s", got)
 	}
 }
+
+func TestReviewedResourceKeepsOnlySelectedLimit(t *testing.T) {
+	input := resourceBatchInput{KeepMemoryLimits: map[string][]string{"alpha": {"vta"}}}
+	reset := testResourceInput("vta", "32Mi", "64Mi")
+	live := k8s.ResourceProfile{CPURequest: reset.CPURequest, CPULimit: reset.CPULimit, MemoryRequest: "32Mi", MemoryLimit: "128Mi"}
+	got, unchanged := input.reviewedResource("alpha", reset, live)
+	if got.MemoryLimit != "128Mi" || !unchanged {
+		t.Fatalf("protected limit = %+v, unchanged=%v", got, unchanged)
+	}
+	reset.CPULimit = "250m"
+	got, unchanged = input.reviewedResource("alpha", reset, live)
+	if got.MemoryLimit != "128Mi" || got.CPULimit != "250m" || unchanged {
+		t.Fatalf("other settings = %+v, unchanged=%v", got, unchanged)
+	}
+	got, _ = input.reviewedResource("beta", reset, live)
+	if got.MemoryLimit != "64Mi" {
+		t.Fatalf("unselected limit = %s", got.MemoryLimit)
+	}
+}

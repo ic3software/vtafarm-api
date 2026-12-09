@@ -251,6 +251,7 @@ func Setup(
 		adminAuth.GET("/admin/setup-sessions/:id/incidents/:incident_id/logs", sh.AdminSessionIncidentLogs)
 		adminAuth.POST("/admin/setup-sessions/:id/recover", workflow("vta_recovery", true), sh.AdminRecoverSession)
 		adminAuth.POST("/admin/setup-sessions/:id/components/:component/restart", workflow("service_restart", true), sh.AdminRestartService)
+		adminAuth.POST("/admin/setup-sessions/resources/usage", middleware.NoStore(), metricsH.AdminResourceUsage)
 		adminAuth.GET("/admin/setup-sessions/:id/resources", sh.AdminSessionResources)
 		adminAuth.GET("/admin/setup-sessions/:id/vta-volume", sh.AdminComponentVolume)
 		adminAuth.PATCH("/admin/setup-sessions/:id/vta-volume", workflow("resource_update", true), sh.AdminComponentVolume)

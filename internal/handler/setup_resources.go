@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,8 +44,9 @@ type workloadResourceInput struct {
 }
 
 type resourceBatchInput struct {
-	SessionIDs []string                `json:"session_ids" binding:"required"`
-	Resources  []workloadResourceInput `json:"resources" binding:"required"`
+	KeepMemoryLimits map[string][]string     `json:"keep_memory_limits,omitempty"`
+	SessionIDs       []string                `json:"session_ids" binding:"required"`
+	Resources        []workloadResourceInput `json:"resources" binding:"required"`
 }
 
 type plannedResourceChange struct {
@@ -52,6 +54,7 @@ type plannedResourceChange struct {
 	target    workloadTarget
 	namespace string
 	input     workloadResourceInput
+	unchanged bool
 	old       k8s.ResourceProfile
 }
 
@@ -269,6 +272,7 @@ func (h *SetupHandler) AdminApplySessionResources(c *gin.Context) {
 				c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 				return
 			}
+			requested, unchanged := input.reviewedResource(sessionID, requested, old)
 			profile := k8s.ResourceProfile{
 				CPURequest: requested.CPURequest, CPULimit: requested.CPULimit,
 				MemoryRequest: requested.MemoryRequest, MemoryLimit: requested.MemoryLimit,
@@ -277,7 +281,8 @@ func (h *SetupHandler) AdminApplySessionResources(c *gin.Context) {
 				c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "Kubernetes rejected the change: " + err.Error()})
 				return
 			}
-			changes = append(changes, plannedResourceChange{session: session, target: target, namespace: namespace, input: requested, old: old})
+			changes = append(changes, plannedResourceChange{session: session, target: target, namespace: namespace, input: requested, old: old,
+				unchanged: unchanged})
 		}
 	}
 	for _, requested := range input.Resources {
@@ -333,6 +338,11 @@ func (h *SetupHandler) AdminApplySessionResources(c *gin.Context) {
 			resultItem.Status = "skipped"
 			resultItem.ApplyError = stopReason
 			h.setResourceApplyError(change, stopReason)
+			results = append(results, resultItem)
+			continue
+		}
+
+		if change.unchanged {
 			results = append(results, resultItem)
 			continue
 		}
@@ -398,6 +408,16 @@ func (h *SetupHandler) adminResourceSession(c *gin.Context, publicID string) (*m
 	return &session, true
 }
 
+func (input *resourceBatchInput) reviewedResource(sessionID string, requested workloadResourceInput, live k8s.ResourceProfile) (workloadResourceInput, bool) {
+	if !slices.Contains(input.KeepMemoryLimits[sessionID], requested.Component) {
+		return requested, false
+	}
+	requested.MemoryLimit = live.MemoryLimit
+	unchanged := sameQuantity(live.MemoryRequest, requested.MemoryRequest) &&
+		sameQuantity(live.CPURequest, requested.CPURequest) && sameQuantity(live.CPULimit, requested.CPULimit)
+	return requested, unchanged
+}
+
 func validateResourceBatch(input *resourceBatchInput) error {
 	if len(input.SessionIDs) == 0 || len(input.SessionIDs) > maxResourceBatchSessions {
 		return fmt.Errorf("session_ids must contain between 1 and %d sessions", maxResourceBatchSessions)
@@ -414,7 +434,20 @@ func validateResourceBatch(input *resourceBatchInput) error {
 		seenSessions[id] = true
 		input.SessionIDs[i] = id
 	}
-	return validateResourceInputs(input.Resources)
+	if err := validateResourceInputs(input.Resources); err != nil {
+		return err
+	}
+	for session, components := range input.KeepMemoryLimits {
+		if !seenSessions[session] {
+			return fmt.Errorf("unknown session in keep_memory_limits")
+		}
+		for _, component := range components {
+			if !slices.ContainsFunc(input.Resources, func(r workloadResourceInput) bool { return r.Component == component }) {
+				return fmt.Errorf("unknown component in keep_memory_limits")
+			}
+		}
+	}
+	return nil
 }
 
 func validateResourceInputs(resources []workloadResourceInput) error {
