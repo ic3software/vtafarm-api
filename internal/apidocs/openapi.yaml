@@ -3357,10 +3357,47 @@ paths:
               type: object
               required: [size_mi]
               properties:
-                size_mi: { type: integer, description: Select a size returned by GET., example: 512 }
+                size_mi: { type: integer, description: Select a size returned by GET., example: 400 }
       responses:
         "200":
-          description: Current claim after the request. Capacity updates asynchronously.
+          description: Confirmed volume capacity after expansion and any required workload restart.
+        "400":
+          description: Unsupported size or attempted shrink
+        "409":
+          description: Concurrent modification or session unavailable for maintenance
+  /api/v1/admin/setup-sessions/{id}/components/{component}/volume:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+      - name: component
+        in: path
+        required: true
+        schema: { type: string, enum: [vta, mediator, dids, vtc, trust-registry] }
+    get:
+      summary: Read the component claim of a running session
+      tags: [Admin]
+      security: [{ CookieAuthAdmin: [] }]
+      responses:
+        "200":
+          description: Requested size, current PVC capacity, resize conditions and larger selectable sizes in MiB
+    patch:
+      summary: Expand the component volume of a running session
+      tags: [Admin]
+      security: [{ CookieAuthAdmin: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [size_mi]
+              properties:
+                size_mi: { type: integer, description: Select a size returned by GET., example: 400 }
+      responses:
+        "200":
+          description: Confirmed volume capacity after expansion and any required workload restart.
         "400":
           description: Unsupported size or attempted shrink
         "409":

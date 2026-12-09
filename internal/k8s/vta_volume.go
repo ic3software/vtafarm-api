@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 )
 
 type VolumeSizeOption struct {
@@ -18,9 +20,11 @@ type VolumeSizeOption struct {
 }
 
 var volumeSizes = []VolumeSizeOption{
-	{"512Mi", 512},
+	{"200Mi", 200},
+	{"400Mi", 400},
+	{"600Mi", 600},
+	{"800Mi", 800},
 	{"1Gi", 1024},
-	{"1.5Gi", 1536},
 	{"2Gi", 2048},
 }
 
@@ -52,6 +56,10 @@ func (c *Client) VTAVolume(ctx context.Context, ns, name string, targetMi *int64
 	if targetMi == nil {
 		return view, nil
 	}
+	// An older preset may already be requested and still need a remount.
+	if *targetMi > 0 && *targetMi <= 2048 && pvc.Spec.Resources.Requests.Storage().CmpInt64(*targetMi<<20) == 0 && pvc.Status.Capacity.Storage().CmpInt64(*targetMi<<20) <= 0 {
+		return view, nil
+	}
 	for _, option := range volumeSizes {
 		if option.Mi != *targetMi {
 			continue
@@ -60,9 +68,6 @@ func (c *Client) VTAVolume(ctx context.Context, ns, name string, targetMi *int64
 		current := pvc.Spec.Resources.Requests.Storage()
 		if current.Cmp(*size) > 0 || pvc.Status.Capacity.Storage().Cmp(*size) > 0 {
 			return view, apierrors.NewBadRequest("volume size cannot decrease")
-		}
-		if current.Equal(*size) {
-			return view, nil
 		}
 		patch, err := json.Marshal(map[string]any{
 			"metadata": map[string]string{"resourceVersion": pvc.ResourceVersion},
@@ -77,5 +82,37 @@ func (c *Client) VTAVolume(ctx context.Context, ns, name string, targetMi *int64
 		}
 		return volumeView(updated), nil
 	}
-	return view, apierrors.NewBadRequest(fmt.Sprintf("unsupported VTA volume size: %dMi", *targetMi))
+	return view, apierrors.NewBadRequest(fmt.Sprintf("unsupported volume size: %dMi", *targetMi))
+}
+
+// Wait for controller expansion before restarting: a pod recreated earlier
+// can mount the old filesystem and miss the resize.
+func (c *Client) FinishVolumeExpansion(ctx context.Context, ns, claim, deployment, selector string, sizeMi int64) (VTAVolume, error) {
+	var view VTAVolume
+	restarted := false
+	err := wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
+		pvc, err := c.kube.CoreV1().PersistentVolumeClaims(ns).Get(ctx, claim, metav1.GetOptions{})
+		if err != nil {
+			return false, err
+		}
+		view = volumeView(pvc)
+		pending := false
+		for _, condition := range pvc.Status.Conditions {
+			if condition.Status == corev1.ConditionTrue && condition.Type == corev1.PersistentVolumeClaimFileSystemResizePending {
+				pending = true
+			}
+		}
+		if pending && !restarted {
+			if err := c.RestartDeployment(ctx, ns, deployment, selector); err != nil {
+				return false, err
+			}
+			restarted = true
+			return false, nil
+		}
+		return !pending && pvc.Status.Capacity.Storage().CmpInt64(sizeMi<<20) >= 0, nil
+	})
+	if err != nil {
+		return view, fmt.Errorf("could not confirm %s reached %dMi: %w", claim, sizeMi, err)
+	}
+	return view, nil
 }

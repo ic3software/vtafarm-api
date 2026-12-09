@@ -1,21 +1,33 @@
 package handler
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/ic3software/vtafarm-api/internal/k8s"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
-func (h *SetupHandler) AdminVTAVolume(c *gin.Context) {
+func (h *SetupHandler) AdminComponentVolume(c *gin.Context) {
 	if h.k8s == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "k8s not configured"})
 		return
 	}
 	session, ok := h.adminResourceSession(c, c.Param("id"))
 	if !ok {
+		return
+	}
+	component := c.Param("component")
+	if component == "" {
+		component = k8s.ComponentVTA // Legacy /vta-volume endpoint.
+	}
+	target, exists := sessionWorkloadTarget(session, component)
+	if !exists {
+		c.JSON(http.StatusNotFound, gin.H{"error": "component is not part of this session"})
 		return
 	}
 	var input struct {
@@ -35,12 +47,24 @@ func (h *SetupHandler) AdminVTAVolume(c *gin.Context) {
 	}
 	name := k8s.VtaPVCName(session.ID)
 	if session.IsFullStack() {
-		name = k8s.FSVtaName(session.ID)
+		name = target.Deployment
 	}
 	ns := h.k8s.UserNamespace(strconv.FormatUint(uint64(session.UserID), 10))
-	volume, err := h.k8s.VTAVolume(c.Request.Context(), ns, name, input.SizeMi)
+	ctx := c.Request.Context()
+	if input.SizeMi != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
+		defer cancel()
+	}
+	volume, err := h.k8s.VTAVolume(ctx, ns, name, input.SizeMi)
+	if err == nil && input.SizeMi != nil {
+		volume, err = h.k8s.FinishVolumeExpansion(ctx, ns, name, target.Deployment, target.Selector, *input.SizeMi)
+	}
 	if err != nil {
 		code := http.StatusBadGateway
+		if errors.Is(err, context.DeadlineExceeded) {
+			code = http.StatusGatewayTimeout
+		}
 		if status, ok := err.(apierrors.APIStatus); ok {
 			code = int(status.Status().Code)
 		}

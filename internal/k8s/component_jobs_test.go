@@ -255,7 +255,7 @@ func TestExpandExistingVTAVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	view, err := client.VTAVolume(ctx, "test", "vta", nil)
-	if err != nil || view.Requested != "1Gi" || len(view.Options) == 0 || view.Options[0].Mi != 1536 {
+	if err != nil || view.Requested != "1Gi" || len(view.Options) != 1 || view.Options[0].Mi != 2048 {
 		t.Fatalf("import manually expanded claim: %+v, %v", view, err)
 	}
 	size := int64(2048)
