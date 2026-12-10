@@ -786,9 +786,8 @@ components:
           pattern: "^[a-z0-9]+(-[a-z0-9]+)*$"
           maxLength: 48
           description: |
-            User-chosen agent name — becomes the session's subdomains:
-            vta-{vta_name} (both modes), plus mediator-{vta_name} /
-            dids-{vta_name} for full_stack. Must be DNS-safe (only lowercase letters,
+            User-chosen agent name. Full Stack uses it in the vta, mediator,
+            and dids hostnames. Must be DNS-safe (only lowercase letters,
             digits, and hyphens; no consecutive hyphens (--); must start and
             end with a letter or digit; max 48 chars) and unique across ALL users'
             sessions — 409 if already taken. Also used in the DID hosting
@@ -899,7 +898,7 @@ components:
         status:
           type: string
           description: |
-            State-machine value. vta_only: dns_provisioned, vta_setup_running,
+            State-machine value. vta_only: setup_pending (dns_provisioned on older sessions), vta_setup_running,
             awaiting_did_publication (external hosting only), vta_setup_complete,
             provisioning, running, failed. full_stack: dns_provision, dns_wait, env_provision,
             k8s_provision, tls_provision,
@@ -935,7 +934,7 @@ components:
           example: "example.com"
         url:
           type: string
-          description: vta_only only.
+          description: Public endpoint of an existing VTA-only session with a hostname. Absent for new VTA-only sessions.
           example: "https://vta-myvta.example.com"
         urls:
           type: object
@@ -1014,7 +1013,7 @@ components:
           example: "example.com"
         url:
           type: string
-          description: vta_only only.
+          description: Public endpoint of an existing VTA-only session with a hostname. Absent for new VTA-only sessions.
           example: "https://vta-myvta.example.com"
         vta_image:
           type: string
@@ -1140,19 +1139,15 @@ components:
     CreateSetupResponse:
       type: object
       description: |
-        `url`/`vta_image` are populated for `mode=vta_only`; `urls` is
+        `vta_image` is populated for `mode=vta_only`; `urls` is
         populated for `mode=full_stack` instead.
       properties:
         id:
           type: string
           example: "a1b2c3d4"
-        url:
-          type: string
-          description: vta_only only.
-          example: "https://vta-myvta.example.com"
         status:
           type: string
-          example: "dns_provisioned"
+          example: "setup_pending"
         vta_image:
           type: string
           description: vta_only only.
@@ -5979,9 +5974,12 @@ paths:
       summary: Validate setup prerequisites
       description: |
         Verifies Cloudflare connectivity and that CLUSTER_INGRESS_IP is configured.
-        Applies to both modes — full_stack additionally needs all four hostnames
-        (vta/mediator/dids/vtc) to be creatable, which the same Cloudflare zone
-        check covers.
+        The default validates Full Stack DNS. For VTA Only, the check returns
+        cloudflare=not_required without contacting Cloudflare.
+      parameters:
+        - in: query
+          name: mode
+          schema: { type: string, enum: [vta_only, full_stack], default: full_stack }
       tags: [User]
       security:
         - CookieAuthUser: []
@@ -6214,11 +6212,10 @@ paths:
     post:
       summary: Create setup session
       description: |
-        Subdomains are derived from the user-chosen `vta_name` (409 if the
-        name is already in use by any session).
+        The agent name must be unique (409 if it is already in use).
 
-        vta_only: creates a Cloudflare DNS A record for vta-{vta_name} under
-        CLUSTER_DOMAIN, stores the session, and begins async VTA setup. Omit
+        vta_only: starts async setup with loopback REST for health probes. The VTA
+        has no public hostname or Ingress. Reach it by DID through its mediator. Omit
         both DID fields for the platform stack, or supply `did_hosting_did` and
         `mediator_did` to connect elsewhere. DID hosting is classified by its
         daemon DID; the mediator may be chosen independently. External hosting
@@ -6320,7 +6317,7 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           description: |
-            Cloudflare not configured on server; the cluster is at capacity; or —
+            Full Stack DNS is not configured, the cluster is at capacity, or —
             for the default `vta_only` path — the platform stack isn't ready.
             See `GET /setup/availability` for default and custom readiness.
           content:
@@ -6870,7 +6867,7 @@ paths:
       summary: Delete setup session
       description: |
         Cancels the session goroutine and tears down its resources.
-        vta_only: the Cloudflare DNS record, K8s resources, and the session's Vault seed.
+        vta_only: K8s resources, the session's Vault seed, and any legacy Cloudflare record.
         For external DID hosting, the owner removes the published DID log and
         any hosting ACL entry; the farm never calls that host's control API.
         full_stack: all four Cloudflare DNS records, all four components' K8s
@@ -7154,7 +7151,7 @@ paths:
         - `running` — live output from the running VTA pod
         - `vta_setup_complete` or `awaiting_did_publication` — replays buffered vta-setup job output then closes
         - `failed` — replays the last job's output then closes
-        - `dns_provisioned` — returns 409 (not started yet)
+        - `setup_pending` or legacy `dns_provisioned` — returns 409 (not started yet)
 
         **full_stack**: `vta_setup | mediator_p1 | mediator_reprov | mediator_p2 | dids_p1 |
         dids_provision | dids_p2 | dids_invite | dids_load_did |
@@ -7224,7 +7221,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: Setup not started yet (status is dns_provisioned)
+          description: Setup not started yet (setup_pending or legacy dns_provisioned)
           content:
             application/json:
               schema:

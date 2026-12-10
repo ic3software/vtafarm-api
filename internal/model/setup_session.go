@@ -15,6 +15,8 @@ const (
 	ModeFullStack = "full_stack"
 )
 
+const StatusSetupPending = "setup_pending"
+
 // Where a vta_only session's DID host came from. Orthogonal to
 // both Mode and DomainType, and meaningless for full_stack, which provisions
 // its own.
@@ -282,12 +284,19 @@ func (s *SetupSession) FailureStage() string {
 	return ""
 }
 
+// New VTA-only sessions have no assigned hostname. Legacy sessions retain theirs.
 func (s *SetupSession) FQDN() string {
+	if s.Subdomain == "" || s.Domain == "" {
+		return ""
+	}
 	return s.Subdomain + "." + s.Domain
 }
 
 func (s *SetupSession) PublicURL() string {
-	return "https://" + s.FQDN()
+	if host := s.FQDN(); host != "" {
+		return "https://" + host
+	}
+	return ""
 }
 
 // MediatorFQDN/DidsFQDN are full_stack-only — the VTA's hostname is FQDN()

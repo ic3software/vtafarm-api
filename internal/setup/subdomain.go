@@ -81,11 +81,6 @@ func CNAMETarget(env, clusterDomain string) string {
 	return EnvPrefix(env) + "lb." + clusterDomain
 }
 
-// VtaHost returns the vta_only subdomain prefix, [dev-]vta-<vtaName>.
-func VtaHost(env, vtaName string) string {
-	return componentHost(env, "vta", vtaName)
-}
-
 // FullStackHosts derives the four full_stack subdomains under domain:
 // [dev-]vta-<vtaName> / [dev-]mediator-<vtaName> / [dev-]dids-<vtaName> all
 // share the session's vta_name, while the VTC uses its own vtc_name so the

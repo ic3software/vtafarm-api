@@ -309,7 +309,6 @@ func createSetupSessions(tx *gorm.DB, users []model.User, template model.SetupSe
 			session := template
 			session.ID, session.UserID, session.Status = 0, pendingUsers[i].ID, model.StatusPoolCreating
 			session.VtaName, session.AdminDid = names[i], ""
-			session.Subdomain = template.Subdomain + names[i]
 			session.VtaDidUrl = session.DidHostingServerURL + "/" + names[i] + "-vta"
 			session.CreatedAt, session.UpdatedAt = time.Time{}, time.Time{}
 			candidates[i], userIDs[i] = session, pendingUsers[i].ID

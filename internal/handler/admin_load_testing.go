@@ -58,18 +58,10 @@ type loadTestRunItem struct {
 // creates in parallel. The request returns as soon as the run has been
 // recorded; GET /admin/load-tests is the progress view.
 func (h *SetupHandler) AdminCreateLoadTest(c *gin.Context) {
-	if !h.cfRequired(c) {
-		return
-	}
 	if h.k8s == nil || h.orch == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "k8s/orchestrator not configured"})
 		return
 	}
-	if h.ingressIP == "" || h.clusterDomain == "" {
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "cluster not configured: CLUSTER_INGRESS_IP and CLUSTER_DOMAIN must be set"})
-		return
-	}
-
 	var req createLoadTestRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

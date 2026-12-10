@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -12,6 +13,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/util/retry"
 )
+
+const loopbackHealthAnnotation = "vtafarm.ic3software.com/loopback-health"
 
 const recoveryRestartAnnotation = "vtafarm.ic3software.com/recovery-restarted-at"
 
@@ -66,14 +69,31 @@ func upgradeHTTPProbe(path string, port int32, period, failures int32) *corev1.P
 	}
 }
 
-func isManagedHTTPProbe(probe *corev1.Probe, port, period, failures int32, paths ...string) bool {
-	if probe == nil || probe.HTTPGet == nil || probe.HTTPGet.Port.IntVal != port ||
-		probe.PeriodSeconds != period || probe.TimeoutSeconds != 2 ||
+func loopbackProbeCommand(path string, port int32) []string {
+	return []string{"curl", "--noproxy", "*", "--fail", "--silent", "--output", "/dev/null", fmt.Sprintf("http://127.0.0.1:%d%s", port, path)}
+}
+
+func workloadProbe(path string, port, period, failures int32, loopback bool) *corev1.Probe {
+	probe := upgradeHTTPProbe(path, port, period, failures)
+	if loopback && probe != nil {
+		probe.ProbeHandler = corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: loopbackProbeCommand(path, port)}}
+	}
+	return probe
+}
+
+func isManagedProbe(probe *corev1.Probe, port, period, failures int32, paths ...string) bool {
+	if probe.PeriodSeconds != period || probe.TimeoutSeconds != 2 ||
 		probe.FailureThreshold != failures {
 		return false
 	}
 	for _, path := range paths {
-		if path != "" && probe.HTTPGet.Path == path {
+		if path == "" {
+			continue
+		}
+		if probe.HTTPGet != nil && probe.HTTPGet.Port.IntVal == port && probe.HTTPGet.Path == path {
+			return true
+		}
+		if probe.Exec != nil && slices.Equal(probe.Exec.Command, loopbackProbeCommand(path, port)) {
 			return true
 		}
 	}
@@ -84,12 +104,13 @@ func reconcileProbe(
 	probe **corev1.Probe,
 	desiredPath string,
 	port, period, failures int32,
+	loopback bool,
 	managedPaths ...string,
 ) {
-	if *probe != nil && !isManagedHTTPProbe(*probe, port, period, failures, managedPaths...) {
+	if *probe != nil && !isManagedProbe(*probe, port, period, failures, managedPaths...) {
 		return
 	}
-	*probe = upgradeHTTPProbe(desiredPath, port, period, failures)
+	*probe = workloadProbe(desiredPath, port, period, failures, loopback)
 }
 
 func reconcileHealthProbes(deployment *appsv1.Deployment, rollback bool) {
@@ -107,9 +128,10 @@ func reconcileHealthProbes(deployment *appsv1.Deployment, rollback bool) {
 		return
 	}
 	port := container.Ports[0].ContainerPort
-	reconcileProbe(&container.ReadinessProbe, desired.readiness, port, 2, 3, current.readiness, legacy.readiness)
-	reconcileProbe(&container.LivenessProbe, desired.liveness, port, 10, 3, current.liveness, legacy.liveness)
-	reconcileProbe(&container.StartupProbe, desired.startup, port, 2, 60, current.startup, legacy.startup)
+	loopback := deployment.Annotations[loopbackHealthAnnotation] == "true"
+	reconcileProbe(&container.ReadinessProbe, desired.readiness, port, 2, 3, loopback, current.readiness, legacy.readiness)
+	reconcileProbe(&container.LivenessProbe, desired.liveness, port, 10, 3, loopback, current.liveness, legacy.liveness)
+	reconcileProbe(&container.StartupProbe, desired.startup, port, 2, 60, loopback, current.startup, legacy.startup)
 }
 
 // reconcileUpgradeHealthProbes fills missing probes and migrates probes from
@@ -123,7 +145,7 @@ func reconcileRollbackHealthProbes(deployment *appsv1.Deployment) {
 }
 
 // VtaDeploymentName exposes vta_only's Deployment name (vta-<sessionID>) to
-// the upgrade runner, which patches Deployments created by CreateVtaDeployment.
+// the upgrade runner, which patches VTA-only Deployments.
 // full_stack components use the exported FS*Name funcs directly.
 func VtaDeploymentName(sessionID uint) string {
 	return vtaDeploymentName(sessionID)

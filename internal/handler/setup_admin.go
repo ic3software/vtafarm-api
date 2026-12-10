@@ -181,7 +181,7 @@ WITH base AS (
     SELECT
         p.id, p.user_id, owner.unique_id AS user_unique_id, owner.email AS user_email,
         p.vta_name, p.vtc_name, p.mode, p.domain_type, p.status, p.failed_stage,
-        p.error_msg, p.subdomain || '.' || p.domain AS fqdn,
+        p.error_msg, CASE WHEN p.subdomain <> '' AND p.domain <> '' THEN p.subdomain || '.' || p.domain ELSE '' END AS fqdn,
         p.vta_image, p.mediator_image, p.dids_image, p.vtc_image,
         p.trust_registry_enabled, p.trust_registry_image, p.trust_registry_did,
         p.created_at, p.connection_source, p.provider_session_id,

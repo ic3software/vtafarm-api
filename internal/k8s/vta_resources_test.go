@@ -23,7 +23,7 @@ const testActivationID = "00112233445566778899aabbccddeeff"
 func TestCreateVtaDeploymentUsesDedicatedHealthProbes(t *testing.T) {
 	client := &Client{kube: fake.NewSimpleClientset()}
 
-	if err := client.CreateVtaDeployment(context.Background(), "test", 42, "example/vta:test", ComponentResources("10m", "32Mi", "128Mi")); err != nil {
+	if err := client.CreateVtaWorkload(context.Background(), "test", 42, "example/vta:test", ComponentResources("10m", "32Mi", "128Mi"), 1, "legacy.example.com"); err != nil {
 		t.Fatalf("CreateVtaDeployment() error = %v", err)
 	}
 
@@ -70,7 +70,7 @@ func TestCreateVtaDeploymentUsesDedicatedHealthProbes(t *testing.T) {
 func TestCreateVtaDeploymentSetsTuningEnv(t *testing.T) {
 	client := &Client{kube: fake.NewSimpleClientset()}
 
-	if err := client.CreateVtaDeployment(context.Background(), "test", 42, "example/vta:test", ComponentResources("10m", "16Mi", "64Mi")); err != nil {
+	if err := client.CreateVtaWorkload(context.Background(), "test", 42, "example/vta:test", ComponentResources("10m", "16Mi", "64Mi"), 1, "legacy.example.com"); err != nil {
 		t.Fatalf("CreateVtaDeployment() error = %v", err)
 	}
 	deployment, err := client.kube.AppsV1().Deployments("test").Get(
@@ -107,7 +107,7 @@ func TestCreateVtaDeploymentSetsTuningEnv(t *testing.T) {
 func TestCreateVtaDeploymentUsesDefaultSchedulerWhenPlacementEnabled(t *testing.T) {
 	client := &Client{kube: fake.NewSimpleClientset(), placementMode: config.PlacementEnabled}
 
-	if err := client.CreateVtaDeployment(context.Background(), "test", 42, "example/vta:test", ComponentResources("10m", "32Mi", "128Mi")); err != nil {
+	if err := client.CreateVtaWorkload(context.Background(), "test", 42, "example/vta:test", ComponentResources("10m", "32Mi", "128Mi"), 1, "legacy.example.com"); err != nil {
 		t.Fatalf("CreateVtaDeployment() error = %v", err)
 	}
 
@@ -131,7 +131,7 @@ func TestCreateVtaDeploymentUsesDefaultSchedulerWhenPlacementEnabled(t *testing.
 func TestCreateParkedVtaDeploymentHasNoReplicas(t *testing.T) {
 	client := &Client{kube: fake.NewSimpleClientset(), placementMode: config.PlacementEnabled}
 
-	if err := client.CreateParkedVtaDeployment(context.Background(), "test", 43, "example/vta:test", ComponentResources("10m", "32Mi", "128Mi")); err != nil {
+	if err := client.CreateVtaWorkload(context.Background(), "test", 43, "example/vta:test", ComponentResources("10m", "32Mi", "128Mi"), 0, ""); err != nil {
 		t.Fatalf("CreateParkedVtaDeployment() error = %v", err)
 	}
 
@@ -149,10 +149,50 @@ func TestCreateParkedVtaDeploymentHasNoReplicas(t *testing.T) {
 	}
 }
 
+func TestPrivateVtaWorkloadKeepsHealthOnLoopback(t *testing.T) {
+	ctx := context.Background()
+	for _, replicas := range []int32{0, 1} {
+		client := &Client{kube: fake.NewSimpleClientset()}
+		if err := client.CreateVtaWorkload(ctx, "test", 42, "vta:test", corev1.ResourceRequirements{}, replicas, ""); err != nil {
+			t.Fatal(err)
+		}
+		for _, action := range client.kube.(*fake.Clientset).Actions() {
+			if action.GetResource().Resource != "deployments" {
+				t.Fatalf("unexpected resource: %s", action.GetResource().Resource)
+			}
+		}
+		dep, err := client.kube.AppsV1().Deployments("test").Get(ctx, VtaDeploymentName(42), metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if *dep.Spec.Replicas != replicas {
+			t.Fatalf("replicas: got %d, want %d", *dep.Spec.Replicas, replicas)
+		}
+		check := func(ready, live string) {
+			t.Helper()
+			c := dep.Spec.Template.Spec.Containers[0]
+			for _, item := range []struct {
+				probe *corev1.Probe
+				path  string
+			}{{c.ReadinessProbe, ready}, {c.LivenessProbe, live}, {c.StartupProbe, live}} {
+				if item.probe == nil || item.probe.Exec == nil || !reflect.DeepEqual(item.probe.Exec.Command, []string{"curl", "--noproxy", "*", "--fail", "--silent", "--output", "/dev/null", "http://127.0.0.1:8100" + item.path}) {
+					t.Fatalf("unexpected loopback probe for %s: %+v", item.path, item.probe)
+				}
+			}
+		}
+		check("/readyz", "/livez")
+		dep.Spec.Template.Spec.Containers[0].ReadinessProbe = nil
+		reconcileRollbackHealthProbes(dep)
+		check("/health", "/health")
+		reconcileUpgradeHealthProbes(dep)
+		check("/readyz", "/livez")
+	}
+}
+
 func TestActivateParkedVtaDeploymentPatchesTemplateAndReplicasTogether(t *testing.T) {
 	ctx := context.Background()
 	client := &Client{kube: fake.NewSimpleClientset()}
-	if err := client.CreateParkedVtaDeployment(ctx, "test", 43, "example/vta:test", ComponentResources("10m", "32Mi", "128Mi")); err != nil {
+	if err := client.CreateVtaWorkload(ctx, "test", 43, "example/vta:test", ComponentResources("10m", "32Mi", "128Mi"), 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	spec := VtaActivationSpec{
@@ -208,7 +248,7 @@ func TestActivateParkedVtaDeploymentPatchesTemplateAndReplicasTogether(t *testin
 func TestPrewarmAuthorizesWithoutRollingPodTemplate(t *testing.T) {
 	ctx := context.Background()
 	client := &Client{kube: fake.NewSimpleClientset()}
-	if err := client.CreateParkedVtaDeployment(ctx, "test", 44, "example/vta:test", ComponentResources("10m", "32Mi", "128Mi")); err != nil {
+	if err := client.CreateVtaWorkload(ctx, "test", 44, "example/vta:test", ComponentResources("10m", "32Mi", "128Mi"), 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	spec := VtaActivationSpec{
@@ -279,7 +319,7 @@ func TestPrewarmAuthorizesWithoutRollingPodTemplate(t *testing.T) {
 func TestCancelPoolPrewarmRestoresParkedDeployment(t *testing.T) {
 	ctx := context.Background()
 	client := &Client{kube: fake.NewSimpleClientset()}
-	if err := client.CreateParkedVtaDeployment(ctx, "test", 45, "example/vta:test", ComponentResources("10m", "32Mi", "128Mi")); err != nil {
+	if err := client.CreateVtaWorkload(ctx, "test", 45, "example/vta:test", ComponentResources("10m", "32Mi", "128Mi"), 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	spec := VtaActivationSpec{

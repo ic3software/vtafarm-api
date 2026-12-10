@@ -24,7 +24,6 @@ import (
 	"github.com/ic3software/vtafarm-api/internal/model"
 	poolstore "github.com/ic3software/vtafarm-api/internal/pool"
 	"github.com/ic3software/vtafarm-api/internal/resourceprofile"
-	"github.com/ic3software/vtafarm-api/internal/setup"
 )
 
 type PoolHandler struct {
@@ -133,13 +132,9 @@ type publicMobileConnectionView struct {
 
 // CreateBatch — POST /api/v1/admin/pool-batches.
 func (h *PoolHandler) CreateBatch(c *gin.Context) {
-	if h.setup == nil || h.setup.cf == nil || h.setup.k8s == nil || h.setup.orch == nil ||
+	if h.setup == nil || h.setup.k8s == nil || h.setup.orch == nil ||
 		h.setup.didHosting == nil || h.dashboard == nil || h.mobile == nil || !h.mobile.enabled {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "pooled VTA creation is not fully configured"})
-		return
-	}
-	if h.setup.ingressIP == "" || h.setup.clusterDomain == "" {
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "cluster not configured: CLUSTER_INGRESS_IP and CLUSTER_DOMAIN must be set"})
 		return
 	}
 	var request createPoolBatchRequest
@@ -242,8 +237,6 @@ func (h *PoolHandler) CreateBatch(c *gin.Context) {
 		Session: model.SetupSession{
 			Mode:                 model.ModeVtaOnly,
 			DomainType:           model.DomainManaged,
-			Domain:               h.setup.clusterDomain,
-			Subdomain:            setup.EnvPrefix(h.setup.appEnv) + "vta-",
 			MediatorDid:          infra.MediatorDid,
 			DidHostingServerURL:  strings.TrimSuffix(infra.ServerURL, "/"),
 			DidHostingControlURL: infra.ControlURL,
@@ -296,7 +289,7 @@ type addPoolInventoryRequest struct {
 }
 
 func (h *PoolHandler) AddInventory(c *gin.Context) {
-	if h.setup == nil || h.setup.cf == nil || h.setup.k8s == nil || h.setup.orch == nil ||
+	if h.setup == nil || h.setup.k8s == nil || h.setup.orch == nil ||
 		h.setup.didHosting == nil || h.dashboard == nil || h.mobile == nil || !h.mobile.enabled {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "pooled VTA creation is not fully configured"})
 		return
@@ -341,7 +334,6 @@ func (h *PoolHandler) AddInventory(c *gin.Context) {
 	}
 	template := model.SetupSession{
 		Mode: model.ModeVtaOnly, DomainType: model.DomainManaged,
-		Domain: h.setup.clusterDomain, Subdomain: setup.EnvPrefix(h.setup.appEnv) + "vta-",
 		MediatorDid: infra.MediatorDid, DidHostingServerURL: strings.TrimSuffix(infra.ServerURL, "/"),
 		DidHostingControlURL: infra.ControlURL, DIDHostingDid: infra.DaemonDid,
 		ConnectionSource: model.ConnectionPlatform, VtaImage: batch.VtaImage,
@@ -923,9 +915,6 @@ func (h *PoolHandler) kickPoolPrewarm(sessionID uint) {
 }
 
 func (h *PoolHandler) prepareSession(ctx context.Context, sessionID uint) error {
-	if h.setup == nil || h.setup.cf == nil {
-		return errors.New("cloudflare is not configured")
-	}
 	var session model.SetupSession
 	if err := h.db.WithContext(ctx).First(&session, sessionID).Error; err != nil {
 		return err
@@ -933,8 +922,12 @@ func (h *PoolHandler) prepareSession(ctx context.Context, sessionID uint) error 
 	if !poolstore.IsSession(h.db.WithContext(ctx), sessionID) || session.Status == "deleting" {
 		return poolstore.ErrConflict
 	}
-	if session.CFRecordID != "" {
+	// A pool member admitted before the DNS-free rollout may still need its record.
+	if session.FQDN() == "" || session.CFRecordID != "" {
 		return nil
+	}
+	if h.setup == nil || h.setup.cf == nil {
+		return errors.New("Cloudflare is required for a legacy pool member with a public hostname")
 	}
 	recordID, err := h.setup.cf.EnsureARecord(ctx, session.FQDN(), h.setup.ingressIP)
 	if err != nil {

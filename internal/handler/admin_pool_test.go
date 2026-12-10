@@ -32,7 +32,7 @@ func TestCleanupPoolBatchDeletesDedicatedOwnerAndBatch(t *testing.T) {
 		AdminID: admin.ID, Key: "cleanup", Digest: "cleanup", Label: "Cleanup", Count: 1,
 		Capacity: 1,
 		Session: model.SetupSession{
-			Mode: model.ModeVtaOnly, Domain: "example.com", Subdomain: "vta-",
+			Mode:     model.ModeVtaOnly,
 			VtaImage: "example/vta:test", DidHostingServerURL: "https://dids.example.com",
 		},
 		MemoryRequest: "32Mi", MemoryLimit: "64Mi",
@@ -48,6 +48,10 @@ func TestCleanupPoolBatchDeletesDedicatedOwnerAndBatch(t *testing.T) {
 	var session model.SetupSession
 	if err := db.First(&session, membership.SessionID).Error; err != nil {
 		t.Fatal(err)
+	}
+	handler := &PoolHandler{db: db, setup: &SetupHandler{db: db}}
+	if err := handler.prepareSession(context.Background(), session.ID); err != nil {
+		t.Fatalf("prepare pool member without DNS: %v", err)
 	}
 	if err := db.Model(&session).Update("status", model.StatusPoolWaiting).Error; err != nil {
 		t.Fatal(err)
@@ -68,7 +72,6 @@ func TestCleanupPoolBatchDeletesDedicatedOwnerAndBatch(t *testing.T) {
 	if _, err := poolstore.QueueBatchCleanup(context.Background(), db, batch.ID); err != nil {
 		t.Fatal(err)
 	}
-	handler := &PoolHandler{db: db, setup: &SetupHandler{db: db}}
 	if err := handler.cleanupSession(context.Background(), session.ID); err != nil {
 		t.Fatal(err)
 	}
