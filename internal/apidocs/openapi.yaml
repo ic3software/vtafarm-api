@@ -7095,6 +7095,80 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /api/v1/setup/{id}/upgrade/{batchID}/cancel:
+    post:
+      summary: Cancel a self-service upgrade
+      description: Skips pending tasks in a running or paused batch. Active upgrades and rollbacks finish normally. Only the session owner who started this batch can act on it.
+      tags: [User]
+      security:
+        - CookieAuthUser: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+        - name: batchID
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        "200":
+          description: Batch status updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: integer}
+                  status: {type: string, enum: [cancelled]}
+        "400":
+          description: Invalid batch ID
+        "401":
+          description: Missing or invalid token
+        "404":
+          description: No matching self-service batch owned by the caller for this session
+        "409":
+          description: Batch state does not permit this action
+        "503":
+          description: Workflow unavailable
+
+  /api/v1/setup/{id}/upgrade/{batchID}/resume:
+    post:
+      summary: Resume a paused self-service upgrade
+      description: Schedules the remaining pending tasks after active upgrades and rollbacks finish. Previously failed tasks keep their results. Only the session owner who started this batch can act on it.
+      tags: [User]
+      security:
+        - CookieAuthUser: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+        - name: batchID
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        "200":
+          description: Batch status updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: integer}
+                  status: {type: string, enum: [running]}
+        "400":
+          description: Invalid batch ID
+        "401":
+          description: Missing or invalid token
+        "404":
+          description: No matching self-service batch owned by the caller for this session
+        "409":
+          description: Batch state does not permit this action
+        "503":
+          description: Workflow unavailable
+
   /api/v1/setup/{id}/did-log:
     get:
       summary: Download the generated VTA DID log for external hosting

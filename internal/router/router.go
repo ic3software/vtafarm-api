@@ -427,6 +427,8 @@ func Setup(
 		// their own session (looked up by unique_id AND user_id).
 		userAuth.POST("/setup/:id/upgrade", workflow("image_upgrade", false), uph.CreateForSession)
 		userAuth.GET("/setup/:id/upgrade", uph.GetForSession)
+		userAuth.POST("/setup/:id/upgrade/:batchID/cancel", workflow("upgrade_cancel", false), uph.CancelForSession)
+		userAuth.POST("/setup/:id/upgrade/:batchID/resume", workflow("upgrade_resume", false), uph.ResumeForSession)
 		userAuth.POST("/setup/:id/admin", workflow("vta_provision", false), sh.ProvisionAdmin)
 		mobileOwner := userAuth.Group("/setup/:id/mobile-connections", middleware.NoStore(), middleware.RateLimit(120, time.Minute))
 		mobileOwner.GET("/current", mobile.Current)

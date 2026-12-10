@@ -32,25 +32,38 @@ type Runner struct {
 	db  *gorm.DB
 	k8s *k8s.Client
 
-	mu     sync.Mutex
-	active map[uint]bool // batch IDs with a live scheduler goroutine
+	mu         sync.Mutex
+	reschedule map[uint]bool // present while a scheduler is live; true if another pass was requested
 }
 
 func NewRunner(db *gorm.DB, k8sClient *k8s.Client) *Runner {
-	return &Runner{db: db, k8s: k8sClient, active: make(map[uint]bool)}
+	return &Runner{db: db, k8s: k8sClient, reschedule: make(map[uint]bool)}
 }
 
-// Start launches the scheduler goroutine for a batch. Idempotent — a batch
-// already being processed by this process is left alone.
+// Start coalesces requests. A resume can arrive while a paused scheduler is
+// draining, after it already passed over the remaining pending tasks.
 func (r *Runner) Start(batchID uint) {
 	r.mu.Lock()
-	if r.active[batchID] {
+	if _, active := r.reschedule[batchID]; active {
+		r.reschedule[batchID] = true
 		r.mu.Unlock()
 		return
 	}
-	r.active[batchID] = true
+	r.reschedule[batchID] = false
 	r.mu.Unlock()
-	go r.run(batchID)
+	go func() {
+		for {
+			r.run(batchID)
+			r.mu.Lock()
+			if !r.reschedule[batchID] {
+				delete(r.reschedule, batchID)
+				r.mu.Unlock()
+				return
+			}
+			r.reschedule[batchID] = false
+			r.mu.Unlock()
+		}
+	}()
 }
 
 // Resume also recovers in-flight tasks in paused/cancelled batches. A saved
@@ -70,12 +83,6 @@ func (r *Runner) Resume() {
 }
 
 func (r *Runner) run(batchID uint) {
-	defer func() {
-		r.mu.Lock()
-		delete(r.active, batchID)
-		r.mu.Unlock()
-	}()
-
 	var batch model.UpgradeBatch
 	if err := r.db.First(&batch, batchID).Error; err != nil {
 		log.Printf("[upgrade] batch %d: load failed: %v", batchID, err)
@@ -151,6 +158,26 @@ func (r *Runner) runTask(batch *model.UpgradeBatch, taskID uint) {
 		return
 	}
 
+	// Claim before doing any work: cancellation may have skipped this task
+	// between dispatch and this goroutine starting.
+	switch task.Status {
+	case model.UpgradeTaskPending:
+		claim := r.db.Model(&task).Where("status = ? AND batch_id IN (?)", model.UpgradeTaskPending,
+			r.db.Model(&model.UpgradeBatch{}).Select("id").Where("id = ? AND status = ?", batch.ID, model.UpgradeBatchRunning)).
+			Update("status", model.UpgradeTaskRunning)
+		if claim.Error != nil {
+			log.Printf("[upgrade] task %d: claim failed: %v", task.ID, claim.Error)
+			return
+		}
+		if claim.RowsAffected == 0 {
+			return
+		}
+	case model.UpgradeTaskRunning, model.UpgradeTaskRollingBack:
+		// Recover work claimed before an API restart.
+	default:
+		return
+	}
+
 	var session model.SetupSession
 	if err := r.db.First(&session, task.SessionID).Error; err != nil {
 		// Session deleted since the batch was created — nothing to upgrade,
@@ -187,9 +214,6 @@ func (r *Runner) runTask(batch *model.UpgradeBatch, taskID uint) {
 		r.rollbackTask(batch, &task, ns, deployName, oldProfile, task.ErrorMsg)
 		return
 	}
-	if task.Status != model.UpgradeTaskPending && task.Status != model.UpgradeTaskRunning {
-		return
-	}
 	if task.FromImage == "" {
 		r.failTask(batch, &task, "previous image is missing; refusing upgrade without a rollback target")
 		return
@@ -201,9 +225,6 @@ func (r *Runner) runTask(batch *model.UpgradeBatch, taskID uint) {
 	}
 	if err := r.cacheRollbackProfile(ctx, session.ID, task.Component, oldProfile); err != nil {
 		r.failTask(batch, &task, "save rollback resources: "+err.Error())
-		return
-	}
-	if err := r.setTask(&task, model.UpgradeTaskRunning, ""); err != nil {
 		return
 	}
 

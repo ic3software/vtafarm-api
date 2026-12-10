@@ -477,20 +477,32 @@ func (h *UpgradeHandler) Cancel(c *gin.Context) {
 	if !ok {
 		return
 	}
+	h.cancelBatch(c, batch)
+}
+
+func (h *UpgradeHandler) cancelBatch(c *gin.Context, batch *model.UpgradeBatch) {
 	if batch.Status != model.UpgradeBatchRunning && batch.Status != model.UpgradeBatchPaused {
 		c.JSON(http.StatusConflict, gin.H{"error": "batch is already " + batch.Status})
 		return
 	}
 
 	err := h.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&model.UpgradeBatch{}).Where("id = ?", batch.ID).
-			Update("status", model.UpgradeBatchCancelled).Error; err != nil {
-			return err
+		result := tx.Model(&model.UpgradeBatch{}).Where("id = ? AND status IN ?", batch.ID,
+			[]string{model.UpgradeBatchRunning, model.UpgradeBatchPaused}).Update("status", model.UpgradeBatchCancelled)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
 		}
 		return tx.Model(&model.UpgradeTask{}).
 			Where("batch_id = ? AND status = ?", batch.ID, model.UpgradeTaskPending).
 			Updates(map[string]any{"status": model.UpgradeTaskSkipped, "error_msg": "batch cancelled"}).Error
 	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusConflict, gin.H{"error": "batch is no longer running or paused"})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not cancel batch"})
 		return
@@ -502,12 +514,14 @@ func (h *UpgradeHandler) Cancel(c *gin.Context) {
 // paused batch: failed tasks stay failed, remaining pending tasks are
 // scheduled again.
 func (h *UpgradeHandler) Resume(c *gin.Context) {
+	if batch, ok := h.loadBatch(c); ok {
+		h.resumeBatch(c, batch)
+	}
+}
+
+func (h *UpgradeHandler) resumeBatch(c *gin.Context, batch *model.UpgradeBatch) {
 	if h.runner == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "K8s not configured — upgrades unavailable"})
-		return
-	}
-	batch, ok := h.loadBatch(c)
-	if !ok {
 		return
 	}
 	if batch.Status != model.UpgradeBatchPaused {
@@ -525,9 +539,14 @@ func (h *UpgradeHandler) Resume(c *gin.Context) {
 		return
 	}
 
-	if err := h.db.Model(&model.UpgradeBatch{}).Where("id = ?", batch.ID).
-		Update("status", model.UpgradeBatchRunning).Error; err != nil {
+	result := h.db.Model(&model.UpgradeBatch{}).Where("id = ? AND status = ?", batch.ID, model.UpgradeBatchPaused).
+		Update("status", model.UpgradeBatchRunning)
+	if result.Error != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not resume batch"})
+		return
+	}
+	if result.RowsAffected == 0 {
+		c.JSON(http.StatusConflict, gin.H{"error": "batch is no longer paused"})
 		return
 	}
 	h.runner.Start(batch.ID)

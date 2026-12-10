@@ -4,9 +4,11 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/ic3software/vtafarm-api/internal/ghcr"
 	"github.com/ic3software/vtafarm-api/internal/middleware"
@@ -124,7 +126,7 @@ func (h *UpgradeHandler) CreateForSession(c *gin.Context) {
 		if err := tx.Model(&model.UpgradeBatch{}).
 			Where("user_id = ? AND status = ? AND id IN (?)", userID, model.UpgradeBatchPaused,
 				tx.Model(&model.UpgradeTask{}).Select("batch_id").Where("session_id = ?", session.ID)).
-			Pluck("id", &pausedIDs).Error; err != nil {
+			Clauses(clause.Locking{Strength: "UPDATE"}).Pluck("id", &pausedIDs).Error; err != nil {
 			return err
 		}
 		if len(pausedIDs) == 0 {
@@ -224,6 +226,43 @@ func (h *UpgradeHandler) GetForSession(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, h.sessionUpgradeJSON(&batch, session))
+}
+
+func (h *UpgradeHandler) loadSessionBatch(c *gin.Context) (*model.UpgradeBatch, bool) {
+	session, userID, ok := h.ownSession(c)
+	if !ok {
+		return nil, false
+	}
+	id, err := strconv.ParseUint(c.Param("batchID"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid batch id"})
+		return nil, false
+	}
+	var batch model.UpgradeBatch
+	err = h.db.Where("user_id = ? AND id IN (?)", userID,
+		h.db.Model(&model.UpgradeTask{}).Select("batch_id").Where("session_id = ?", session.ID)).
+		First(&batch, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "upgrade batch not found"})
+		return nil, false
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not load upgrade"})
+		return nil, false
+	}
+	return &batch, true
+}
+
+func (h *UpgradeHandler) CancelForSession(c *gin.Context) {
+	if batch, ok := h.loadSessionBatch(c); ok {
+		h.cancelBatch(c, batch)
+	}
+}
+
+func (h *UpgradeHandler) ResumeForSession(c *gin.Context) {
+	if batch, ok := h.loadSessionBatch(c); ok {
+		h.resumeBatch(c, batch)
+	}
 }
 
 func (h *UpgradeHandler) sessionUpgradeJSON(batch *model.UpgradeBatch, session *model.SetupSession) gin.H {
