@@ -144,9 +144,9 @@ Copy `.env.example` and adjust as needed:
 | `SIGN_IN_PORTAL_URL` | _(empty)_ | Exact public login URL advertised by the Farm DID's `SignInPortal` service; Keyring sign-in stays disabled when missing or mismatched |
 | `FARM_DISPLAY_NAME` | `VTA Farm` | Name Keyring shows during wallet approval |
 | `ORCHESTRATOR_RESUME` | `true` | Re-attach interrupted sessions, pools, and upgrades at startup. Set `false` locally — see [`docs/shared-dev-database.md`](docs/shared-dev-database.md) |
-| `CLUSTER_INGRESS_IP` | _(required)_ | Public IPv4 address of the cluster's Traefik LoadBalancer, used by cluster DNS for VTA-only and full-stack ingress hostnames |
-| `CLOUDFLARE_API_TOKEN` | _(optional)_ | Required for VTA setup wizard |
-| `CLOUDFLARE_ZONE_ID` | _(optional)_ | Required for VTA setup wizard |
+| `CLUSTER_INGRESS_IP` | _(required)_ | Public IPv4 address of the cluster's Traefik LoadBalancer, used by cluster DNS for Full Stack and legacy VTA-only ingress hostnames |
+| `CLOUDFLARE_API_TOKEN` | _(optional)_ | Used for Full Stack DNS and existing VTA-only DNS records |
+| `CLOUDFLARE_ZONE_ID` | _(optional)_ | Used for Full Stack DNS and existing VTA-only DNS records |
 | `KUBECONFIG` | _(empty)_ | Auto-detects `~/.kube/config` when empty |
 | `K8S_NAMESPACE_PREFIX` | `vtafarm-user` | Per-user namespace: `vtafarm-user-{userID}` |
 | `METRICS_QUERY_URL` | _(empty)_ | Thanos Query base URL; use `http://127.0.0.1:9091` with `make forward-metrics`. Empty disables tenant metrics |

@@ -58,7 +58,7 @@ func main() {
 		log.Fatalf("database migrate: %v", err)
 	}
 
-	// Cloudflare client is optional; setup endpoints return 503 if not configured.
+	// Full Stack provisioning and legacy DNS cleanup use Cloudflare.
 	var cfClient *cloudflare.Client
 	if cfg.Cloudflare.APIToken != "" && cfg.Cloudflare.ZoneID != "" {
 		cfClient = cloudflare.New(cfg.Cloudflare.APIToken, cfg.Cloudflare.ZoneID)

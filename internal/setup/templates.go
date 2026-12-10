@@ -10,7 +10,11 @@ import (
 var vtaSetupTmpl = template.Must(template.New("vta-setup").Parse(`config_path = "config.toml"
 data_dir    = "data/vta"
 vta_name    = "{{ .VtaName }}"
+{{ if .PublicURL -}}
 public_url  = "{{ .PublicURL }}"
+{{- else -}}
+rest_local_only = true
+{{- end }}
 
 [services]
 rest    = true
@@ -18,7 +22,7 @@ didcomm = true
 tsp     = true
 
 [server]
-host = "0.0.0.0"
+host = "{{ if .PublicURL }}0.0.0.0{{ else }}127.0.0.1{{ end }}"
 port = 8100
 cors_origins = [
   "chrome-extension://dbjgfkjlgfamanmbiihldgncpjeknphl" # VTA Wallet, pinned key
