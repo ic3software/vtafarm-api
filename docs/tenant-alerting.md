@@ -20,12 +20,12 @@ Alertmanager is responsible for evaluation delivery, grouping, inhibition, and r
 | `VTAFarmCPUUsageCritical` | critical | CPU usage is at least 90% of its limit | 5 minutes | CPU throttling is likely |
 | `VTAFarmMemoryUsageHigh` | warning | working-set memory is at least 75% but below 90% of its limit | 10 minutes | Reduced memory headroom |
 | `VTAFarmMemoryUsageCritical` | critical | working-set memory is at least 90% of its limit | 5 minutes | OOMKill risk |
-| `VTAFarmStorageUsageHigh` | warning | persistent-volume usage is at least 75% but below 90% of capacity | 15 minutes | Storage increase should be planned |
-| `VTAFarmStorageUsageCritical` | critical | persistent-volume usage is at least 90% of capacity | 5 minutes | Writes may fail soon |
+| `VTAFarmStorageUsageHigh` | warning | more than 50% and at most 80% of usable storage is used | 15 minutes | Storage increase should be planned |
+| `VTAFarmStorageUsageCritical` | critical | more than 80% of usable storage is used | 5 minutes | Writes may fail soon |
 | `VTAFarmMemoryOOMKilled` | critical | a container restarted in the last 5 minutes and its last termination reason is `OOMKilled` | immediate | Component restarted after reaching its memory limit |
 | `VTAFarmComponentCrashLooping` | critical | a container remains in `CrashLoopBackOff` | 3 minutes | Component cannot start reliably |
 
-CPU and memory percentages use the Kubernetes container limits applied to the workload. Storage uses the PVC requested capacity. A missing limit or capacity produces no percentage alert instead of inventing a denominator.
+CPU and memory percentages use the Kubernetes container limits applied to the workload. Storage uses the same calculation as the portal: used bytes divided by the sum of used and available bytes. Both filesystem readings are required and their sum must be positive.
 
 The table lists the normal-operation defaults. Stack 06 may override the CPU recording window, CPU and memory pending periods, and Alertmanager tenant grouping per cluster. Development uses a 1-minute CPU window, 1-minute warning and critical pending periods, a 10-second initial group wait, and a 30-second group interval for end-to-end testing. Staging and production retain the alert defaults above, use a 30-second initial group wait, and deliver subsequent firing or resolved state changes on a 1-minute group interval.
 
@@ -56,6 +56,8 @@ The API suppresses user visibility when the session is not running or has an act
 ## Incident lifecycle and deduplication
 
 The incident identity is the tuple `(cluster, fingerprint, starts_at)`. Repeated Alertmanager deliveries update `last_seen_at` rather than creating duplicate rows. A resolved event closes the matching incident; a late firing delivery cannot reopen an already resolved incident.
+
+Storage incidents retain the first reported usage percentage and filesystem readings. Usable capacity is used space plus space available for new writes. The portal also shows the requested PVC size when available. Older incidents without these readings retain their original percentage.
 
 `downtime_seconds` is the elapsed time between `started_at` and `resolved_at`. It is an observed alert window, not an SLA calculation. For resource-pressure alerts it describes how long the alert condition remained active.
 

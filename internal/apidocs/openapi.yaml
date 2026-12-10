@@ -120,6 +120,14 @@ components:
         title: {type: string}
         message: {type: string}
         usage_percent: {type: number, minimum: 0}
+        storage:
+          type: object
+          description: First reported storage readings for this incident, when available. Usable capacity is used_bytes plus available_bytes.
+          required: [used_bytes, available_bytes]
+          properties:
+            requested_bytes: {type: integer, minimum: 0}
+            used_bytes: {type: integer, minimum: 0}
+            available_bytes: {type: integer, minimum: 0}
         started_at: {type: string, format: date-time}
         resolved_at: {type: string, format: date-time}
         last_seen_at: {type: string, format: date-time}

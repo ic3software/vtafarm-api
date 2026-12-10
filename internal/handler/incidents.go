@@ -48,9 +48,36 @@ type alertmanagerAlert struct {
 
 type incidentResponse struct {
 	model.Incident
-	SessionID       string `json:"session_id"`
-	DowntimeSeconds *int64 `json:"downtime_seconds,omitempty"`
-	Suppressed      bool   `json:"suppressed,omitempty"`
+	SessionID       string           `json:"session_id"`
+	DowntimeSeconds *int64           `json:"downtime_seconds,omitempty"`
+	Suppressed      bool             `json:"suppressed,omitempty"`
+	Storage         *incidentStorage `json:"storage,omitempty"`
+}
+
+type incidentStorage struct {
+	Requested *uint64 `json:"requested_bytes,omitempty"`
+	Used      uint64  `json:"used_bytes"`
+	Available uint64  `json:"available_bytes"`
+}
+
+func storageAtAlert(incident model.Incident) *incidentStorage {
+	if incident.Resource != "storage" {
+		return nil
+	}
+	var annotations map[string]string
+	if json.Unmarshal([]byte(incident.AnnotationsJSON), &annotations) != nil {
+		return nil
+	}
+	used, usedErr := strconv.ParseUint(annotations["storage_used_bytes"], 10, 64)
+	available, availableErr := strconv.ParseUint(annotations["storage_available_bytes"], 10, 64)
+	if usedErr != nil || availableErr != nil {
+		return nil
+	}
+	storage := &incidentStorage{Used: used, Available: available}
+	if requested, err := strconv.ParseUint(annotations["storage_requested_bytes"], 10, 64); err == nil {
+		storage.Requested = &requested
+	}
+	return storage
 }
 
 type incidentListResponse struct {
@@ -174,6 +201,11 @@ func (h *SetupHandler) recordTenantAlert(c *gin.Context, alert alertmanagerAlert
 				"status": status, "severity": severity, "title": title, "message": message,
 				"usage_percent": usagePercent, "resolved_at": resolvedAt, "last_seen_at": now,
 				"suppressed": suppressed || existing.Suppressed, "labels": string(labelsJSON), "annotations": string(annotationsJSON), "updated_at": now,
+			}
+			// Retain the first reported storage readings and their matching percentage on repeats and resolution.
+			if storageAtAlert(existing) != nil {
+				delete(updates, "annotations")
+				delete(updates, "usage_percent")
 			}
 			return tx.Model(&existing).Updates(updates).Error
 		}
@@ -330,6 +362,7 @@ func (h *SetupHandler) listIncidents(c *gin.Context, query *gorm.DB, hideSuppres
 func toIncidentResponse(incident model.Incident, sessionID string) incidentResponse {
 	return incidentResponse{
 		Incident: incident, SessionID: sessionID, DowntimeSeconds: incident.DowntimeSeconds(), Suppressed: incident.Suppressed,
+		Storage: storageAtAlert(incident),
 	}
 }
 

@@ -16,6 +16,45 @@ import (
 	"github.com/ic3software/vtafarm-api/internal/testutil"
 )
 
+func TestStorageIncidentRetainsFirstReadingsOnResolution(t *testing.T) {
+	db := testutil.Postgres(t)
+	session := testutil.SetupSession(t, db, model.ModeVtaOnly)
+	handler := &SetupHandler{db: db}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/webhook", nil)
+	alert := alertmanagerAlert{
+		Status: "firing", StartsAt: time.Now().UTC().Truncate(time.Second), Fingerprint: "storage-sample",
+		Labels: map[string]string{
+			"alertname": "VTAFarmStorageUsageCritical", "audience": "tenant", "label_app": "vta",
+			"label_session_id": fmt.Sprint(session.ID), "resource": "storage", "severity": "critical",
+		},
+		Annotations: map[string]string{
+			"storage_requested_bytes": "200000", "storage_used_bytes": "150000",
+			"storage_available_bytes": "0", "usage_percent": "100.0",
+		},
+	}
+	if ok, err := handler.recordTenantAlert(c, alert); !ok || err != nil {
+		t.Fatalf("record firing = %v, %v", ok, err)
+	}
+	alert.Status = "resolved"
+	alert.EndsAt = alert.StartsAt.Add(time.Minute)
+	alert.Annotations["storage_available_bytes"] = "150000"
+	alert.Annotations["usage_percent"] = "50.0"
+	if ok, err := handler.recordTenantAlert(c, alert); !ok || err != nil {
+		t.Fatalf("record resolution = %v, %v", ok, err)
+	}
+	var incident model.Incident
+	if err := db.First(&incident).Error; err != nil {
+		t.Fatal(err)
+	}
+	got := toIncidentResponse(incident, session.VtaName)
+	if got.Status != "resolved" || got.UsagePercent == nil || *got.UsagePercent != 100 ||
+		got.Storage == nil || got.Storage.Requested == nil || *got.Storage.Requested != 200000 ||
+		got.Storage.Used != 150000 || got.Storage.Available != 0 {
+		t.Fatalf("resolved storage incident = %+v, readings = %+v", got, got.Storage)
+	}
+}
+
 func TestAlertmanagerWebhookLifecycleAndUserIncidentAPI(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	db := testutil.Postgres(t)
