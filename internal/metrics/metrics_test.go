@@ -96,8 +96,11 @@ func TestRangeQueryAggregatesIntoViewBuckets(t *testing.T) {
 	}
 }
 
-func TestSummaryDefinitionsIncludeResourceLimits(t *testing.T) {
-	wanted := map[string]bool{"cpu_limit_cores": false, "memory_limit_bytes": false}
+func TestSummaryDefinitionsIncludeResourceLimitsAndStorage(t *testing.T) {
+	wanted := map[string]bool{
+		"cpu_limit_cores": false, "memory_limit_bytes": false,
+		"persistent_volume_used_bytes": false, "persistent_volume_available_bytes": false, "persistent_volume_capacity_bytes": false,
+	}
 	for _, definition := range SummaryDefinitions() {
 		if _, ok := wanted[definition.Name]; ok {
 			wanted[definition.Name] = true

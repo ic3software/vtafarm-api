@@ -111,6 +111,7 @@ var HistoricalDefinitions = []Definition{
 	{Name: "network_receive_bytes_per_second", Record: "vtafarm:pod_network_receive_bytes_per_second:rate5m"},
 	{Name: "network_transmit_bytes_per_second", Record: "vtafarm:pod_network_transmit_bytes_per_second:rate5m"},
 	{Name: "persistent_volume_used_bytes", Record: "vtafarm:pod_persistent_volume_used_bytes"},
+	{Name: "persistent_volume_available_bytes", Record: "vtafarm:pod_persistent_volume_available_bytes"},
 	{Name: "persistent_volume_capacity_bytes", Record: "vtafarm:pod_persistent_volume_capacity_bytes"},
 	{Name: "pod_ready", Record: "vtafarm:pod_ready"},
 	{Name: "container_restarts_total", Record: "vtafarm:pod_container_restarts_total"},
@@ -167,7 +168,7 @@ func SummaryDefinitions() []Definition {
 	wanted := map[string]bool{
 		"cpu_usage_cores": true, "memory_working_set_bytes": true,
 		"cpu_limit_cores": true, "memory_limit_bytes": true,
-		"persistent_volume_used_bytes": true, "persistent_volume_capacity_bytes": true,
+		"persistent_volume_used_bytes": true, "persistent_volume_available_bytes": true, "persistent_volume_capacity_bytes": true,
 		"container_restarts_total": true,
 	}
 	definitions := LiveDefinitions()
