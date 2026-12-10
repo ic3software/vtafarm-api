@@ -1,5 +1,19 @@
 # Changelog
 
+## [v0.24.1] - 2026-12-10
+
+### Added
+
+- Session owners can resume or cancel their own upgrade batches through
+  the session API.
+- Storage incidents retain the first reported usage percentage and storage
+  readings so clients can show disk usage at the time of the alert.
+
+### Fixed
+
+- Session metrics now include available filesystem space in historical
+  series and live summaries.
+
 ## [v0.24.0] - 2026-12-10
 
 ### Added
