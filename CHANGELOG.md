@@ -1,5 +1,18 @@
 # Changelog
 
+## [v0.24.0] - 2026-12-10
+
+### Added
+
+- Administrators can inspect and expand existing session component volumes
+  to supported sizes up to 2 GiB. The API restarts the affected workload
+  if the filesystem needs a remount and waits for the requested capacity.
+  The Helm chart grants the API permission to patch persistent volume claims.
+- The admin resource usage endpoint reports seven-day CPU and memory peaks
+  and 95th percentiles, plus current storage usage, per session and component.
+- Batch resource updates accept `keep_memory_limits` to preserve the live
+  memory limit for selected components while applying other resource changes.
+
 ## [v0.23.5] - 2026-12-08
 
 ### Breaking
