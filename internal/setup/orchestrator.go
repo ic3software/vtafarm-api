@@ -22,7 +22,7 @@ import (
 )
 
 // Orchestrator drives a setup session through its full lifecycle.
-// Phase 1 (Start):      dns_provisioned → vta_setup_running → vta_setup_complete
+// Phase 1 (Start):      setup_pending → vta_setup_running → vta_setup_complete
 // External DID hosting waits at awaiting_did_publication before completion.
 // Phase 2 (Provision):  vta_setup_complete → provisioning → running
 // Cancellation stops the goroutine; the Delete handler owns K8s + DB cleanup.
@@ -201,7 +201,7 @@ func (o *Orchestrator) Cancel(sessionID uint) error {
 // Resume re-attaches goroutines for sessions that were interrupted mid-run at startup.
 func (o *Orchestrator) Resume(ctx context.Context) {
 	var running []model.SetupSession
-	query := o.db.Where("status = ?", "vta_setup_running")
+	query := o.db.Where("status IN ?", []string{model.StatusSetupPending, "dns_provisioned", "vta_setup_running"})
 	if o.db.Migrator().HasTable(&model.PoolSession{}) {
 		query = query.Where("NOT EXISTS (SELECT 1 FROM pool_sessions WHERE session_id = setup_sessions.id)")
 	}
@@ -542,7 +542,7 @@ func (o *Orchestrator) deployVtaOnly(ctx context.Context, ns string, session *mo
 		p.MemoryRequest, p.MemoryLimit = saved.MemoryRequest, saved.MemoryLimit
 		profiles[k8s.ComponentVTA] = p
 	}
-	if err := o.k8s.CreateVtaDeployment(ctx, ns, session.ID, session.VtaImage, profiles.Requirements(k8s.ComponentVTA)); err != nil {
+	if err := o.k8s.CreateVtaWorkload(ctx, ns, session.ID, session.VtaImage, profiles.Requirements(k8s.ComponentVTA), 1, session.FQDN()); err != nil {
 		return pooled, fmt.Errorf("failed to create VTA deployment: %w", err)
 	}
 	if pooled {
@@ -550,13 +550,6 @@ func (o *Orchestrator) deployVtaOnly(ctx context.Context, ns string, session *mo
 			return pooled, fmt.Errorf("failed to start prebuilt VTA deployment: %w", err)
 		}
 	}
-	if err := o.k8s.CreateVtaService(ctx, ns, session.ID); err != nil {
-		return pooled, fmt.Errorf("failed to create VTA service: %w", err)
-	}
-	if err := o.k8s.CreateVtaIngress(ctx, ns, session.ID, session.FQDN()); err != nil {
-		return pooled, fmt.Errorf("failed to create VTA ingress: %w", err)
-	}
-
 	// A Deployment exists before the VTA has finished initializing. Its
 	// /readyz readiness probe is the serving boundary: do not advertise this
 	// session as running until Kubernetes confirms at least one ready replica.
@@ -575,7 +568,7 @@ func (o *Orchestrator) finishVtaOnlyDeployment(ctx context.Context, session *mod
 		"failed_stage": "",
 		"updated_at":   time.Now(),
 	})
-	log.Printf("[orchestrator] session %d: VTA running at %s", session.ID, session.FQDN())
+	log.Printf("[orchestrator] session %d: VTA running", session.ID)
 	if pooled {
 		if current, err := connection.Current(o.db, session.ID); err == nil && current != nil {
 			_ = connection.MarkReleased(ctx, o.db, current.ID)
@@ -626,13 +619,7 @@ func (o *Orchestrator) BuildPool(ctx context.Context, sessionID uint) error {
 	profile.MemoryRequest, profile.MemoryLimit = saved.MemoryRequest, saved.MemoryLimit
 	profiles[k8s.ComponentVTA] = profile
 	ns := o.k8s.UserNamespace(fmt.Sprintf("%d", session.UserID))
-	if err := o.k8s.CreateParkedVtaDeployment(ctx, ns, session.ID, session.VtaImage, profiles.Requirements(k8s.ComponentVTA)); err != nil {
-		return err
-	}
-	if err := o.k8s.CreateVtaService(ctx, ns, session.ID); err != nil {
-		return err
-	}
-	if err := o.k8s.CreateVtaIngress(ctx, ns, session.ID, session.FQDN()); err != nil {
+	if err := o.k8s.CreateVtaWorkload(ctx, ns, session.ID, session.VtaImage, profiles.Requirements(k8s.ComponentVTA), 0, session.FQDN()); err != nil {
 		return err
 	}
 	return o.db.WithContext(ctx).Model(&session).Updates(map[string]any{

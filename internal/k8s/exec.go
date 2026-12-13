@@ -34,6 +34,11 @@ func (c *Client) RunningPod(ctx context.Context, ns, selector string) (pod, cont
 // ExecCapture runs cmd in a container and returns its stdout. stderr is kept
 // apart so a warning cannot corrupt the captured file.
 func (c *Client) ExecCapture(ctx context.Context, ns, pod, container string, cmd []string) (string, error) {
+	return c.ExecInput(ctx, ns, pod, container, cmd, nil)
+}
+
+// ExecInput keeps file contents out of command arguments and Kubernetes audit URLs.
+func (c *Client) ExecInput(ctx context.Context, ns, pod, container string, cmd []string, input io.Reader) (string, error) {
 	if c.restCfg == nil {
 		return "", fmt.Errorf("exec: no rest config")
 	}
@@ -46,6 +51,7 @@ func (c *Client) ExecCapture(ctx context.Context, ns, pod, container string, cmd
 		VersionedParams(&corev1.PodExecOptions{
 			Container: container,
 			Command:   cmd,
+			Stdin:     input != nil,
 			Stdout:    true,
 			Stderr:    true,
 		}, scheme.ParameterCodec)
@@ -57,6 +63,7 @@ func (c *Client) ExecCapture(ctx context.Context, ns, pod, container string, cmd
 
 	var stdout, stderr bytes.Buffer
 	err = exec.StreamWithContext(ctx, remotecommand.StreamOptions{
+		Stdin:  input,
 		Stdout: &limitedWriter{w: &stdout, remaining: execOutputLimit},
 		Stderr: &limitedWriter{w: &stderr, remaining: 8 << 10},
 	})

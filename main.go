@@ -20,6 +20,7 @@ import (
 	"github.com/ic3software/vtafarm-api/internal/ghcr"
 	"github.com/ic3software/vtafarm-api/internal/internaldns"
 	"github.com/ic3software/vtafarm-api/internal/k8s"
+	"github.com/ic3software/vtafarm-api/internal/privatevta"
 	"github.com/ic3software/vtafarm-api/internal/router"
 	"github.com/ic3software/vtafarm-api/internal/setup"
 	"github.com/ic3software/vtafarm-api/internal/upgrade"
@@ -30,6 +31,15 @@ func main() {
 	_ = godotenv.Load()
 
 	cfg := config.Load()
+
+	if len(os.Args) > 1 && os.Args[1] == "migrate-private-vta" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := privatevta.Run(ctx, cfg, os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 
 	db, err := database.Connect(cfg)
 	if err != nil {
@@ -58,7 +68,7 @@ func main() {
 		log.Fatalf("database migrate: %v", err)
 	}
 
-	// Cloudflare client is optional; setup endpoints return 503 if not configured.
+	// Full Stack provisioning and legacy DNS cleanup use Cloudflare.
 	var cfClient *cloudflare.Client
 	if cfg.Cloudflare.APIToken != "" && cfg.Cloudflare.ZoneID != "" {
 		cfClient = cloudflare.New(cfg.Cloudflare.APIToken, cfg.Cloudflare.ZoneID)

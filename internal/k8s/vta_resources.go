@@ -152,22 +152,6 @@ func reconcileTuningEnv(deployment *appsv1.Deployment) bool {
 	return changed
 }
 
-// CreateVtaDeployment creates a Deployment that runs the VTA service using the PVC created
-// during setup. Command and workingDir are set explicitly — the farm decides
-// what runs and where state lives, never the image — and the PVC is mounted at
-// /work/vta to match, so VTA resolves its relative config.toml and data_dir
-// onto it. Port 8100. Idempotent — AlreadyExists is ignored.
-func (c *Client) CreateVtaDeployment(ctx context.Context, ns string, sessionID uint, image string, resources corev1.ResourceRequirements) error {
-	return c.createVtaDeployment(ctx, ns, sessionID, image, resources, 1)
-}
-
-// CreateParkedVtaDeployment creates the final Deployment without starting a
-// pod. Pool claim confirmation later injects activation and starts this exact
-// Deployment, avoiding a separate provision Job Pod.
-func (c *Client) CreateParkedVtaDeployment(ctx context.Context, ns string, sessionID uint, image string, resources corev1.ResourceRequirements) error {
-	return c.createVtaDeployment(ctx, ns, sessionID, image, resources, 0)
-}
-
 // PrewarmParkedVtaDeployment starts the final Pod with activation blocked on a
 // read-only authorization gate. Scheduling and PVC attachment overlap the
 // human code comparison, but the VTA store is untouched until Activate
@@ -545,7 +529,9 @@ func activationPodError(pod *corev1.Pod) error {
 	return nil
 }
 
-func (c *Client) createVtaDeployment(ctx context.Context, ns string, sessionID uint, image string, resources corev1.ResourceRequirements, replicas int32) error {
+// CreateVtaWorkload parks pool members at zero replicas. Only sessions with a
+// legacy public hostname need a Service and an Ingress.
+func (c *Client) CreateVtaWorkload(ctx context.Context, ns string, sessionID uint, image string, resources corev1.ResourceRequirements, replicas int32, publicHost string) error {
 	name := vtaDeploymentName(sessionID)
 	pvcName := VtaPVCName(sessionID)
 	port := int32(8100)
@@ -585,35 +571,6 @@ func (c *Client) createVtaDeployment(ctx context.Context, ns string, sessionID u
 							ContainerPort: port,
 							Protocol:      corev1.ProtocolTCP,
 						}},
-						ReadinessProbe: &corev1.Probe{
-							ProbeHandler: corev1.ProbeHandler{
-								HTTPGet: &corev1.HTTPGetAction{
-									Path: "/readyz",
-									Port: intstr.FromInt32(port),
-								},
-							},
-							PeriodSeconds:    2,
-							TimeoutSeconds:   2,
-							FailureThreshold: 3,
-						},
-						LivenessProbe: &corev1.Probe{
-							ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{
-								Path: "/livez",
-								Port: intstr.FromInt32(port),
-							}},
-							PeriodSeconds:    10,
-							TimeoutSeconds:   2,
-							FailureThreshold: 3,
-						},
-						StartupProbe: &corev1.Probe{
-							ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{
-								Path: "/livez",
-								Port: intstr.FromInt32(port),
-							}},
-							PeriodSeconds:    2,
-							TimeoutSeconds:   2,
-							FailureThreshold: 60,
-						},
 						VolumeMounts: []corev1.VolumeMount{{
 							Name:      "data",
 							MountPath: "/work/vta",
@@ -632,6 +589,10 @@ func (c *Client) createVtaDeployment(ctx context.Context, ns string, sessionID u
 			},
 		},
 	}
+	if publicHost == "" {
+		deployment.Annotations = map[string]string{loopbackHealthAnnotation: "true"}
+	}
+	reconcileUpgradeHealthProbes(deployment)
 	// Initial Pods use the default scheduler; reviewed relocations add their
 	// one-at-a-time scheduling gate through ReconcileVTADeployment instead.
 	applyVTAWorkloadPolicy(deployment)
@@ -639,7 +600,13 @@ func (c *Client) createVtaDeployment(ctx context.Context, ns string, sessionID u
 	if err != nil && !k8serrors.IsAlreadyExists(err) {
 		return fmt.Errorf("create deployment: %w", err)
 	}
-	return nil
+	if publicHost == "" {
+		return nil
+	}
+	if err := c.CreateVtaService(ctx, ns, sessionID); err != nil {
+		return err
+	}
+	return c.CreateVtaIngress(ctx, ns, sessionID, publicHost)
 }
 
 // CreateVtaService creates a ClusterIP Service for the VTA Deployment on port 8100.

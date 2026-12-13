@@ -90,13 +90,6 @@ func TestEnvPrefix(t *testing.T) {
 }
 
 func TestHosts(t *testing.T) {
-	if got := VtaHost("production", "devtest1"); got != "vta-devtest1" {
-		t.Errorf("VtaHost(production) = %q, want vta-devtest1", got)
-	}
-	if got := VtaHost("development", "devtest1"); got != "dev-vta-devtest1" {
-		t.Errorf("VtaHost(development) = %q, want dev-vta-devtest1", got)
-	}
-
 	vta, med, dids, vtc := FullStackHosts("production", "devtest1", "mycommunity")
 	if vta != "vta-devtest1" || med != "mediator-devtest1" || dids != "dids-devtest1" || vtc != "vtc-mycommunity" {
 		t.Errorf("FullStackHosts = %q, %q, %q, %q", vta, med, dids, vtc)

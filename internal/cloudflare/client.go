@@ -132,6 +132,15 @@ func (c *Client) CreateARecord(ctx context.Context, name, ip string) (string, er
 // use this instead of a blind create so a process crash after Cloudflare
 // accepts the record but before its ID reaches PostgreSQL is recoverable.
 func (c *Client) EnsureARecord(ctx context.Context, name, ip string) (string, error) {
+	id, err := c.FindARecord(ctx, name, ip)
+	if err != nil || id != "" {
+		return id, err
+	}
+	return c.CreateARecord(ctx, name, ip)
+}
+
+// FindARecord checks ownership before removing a managed record. An empty ID means absent.
+func (c *Client) FindARecord(ctx context.Context, name, ip string) (string, error) {
 	endpoint, err := url.Parse(fmt.Sprintf("%s/zones/%s/dns_records", baseURL, c.zoneID))
 	if err != nil {
 		return "", err
@@ -161,12 +170,12 @@ func (c *Client) EnsureARecord(ctx context.Context, name, ip string) (string, er
 	}
 	if len(result.Result) == 1 {
 		record := result.Result[0]
-		if record.Content != ip || !record.Proxied {
+		if record.Name != name || record.Type != "A" || record.ID == "" || record.Content != ip || !record.Proxied {
 			return "", fmt.Errorf("cloudflare: A record for %s has unexpected target or proxy mode", name)
 		}
 		return record.ID, nil
 	}
-	return c.CreateARecord(ctx, name, ip)
+	return "", nil
 }
 
 // DeleteRecord removes the DNS record with the given Cloudflare record ID.

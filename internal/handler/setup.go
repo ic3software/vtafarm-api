@@ -102,6 +102,15 @@ func (h *SetupHandler) cfRequired(c *gin.Context) bool {
 
 // POST /api/v1/setup/validate
 func (h *SetupHandler) Validate(c *gin.Context) {
+	switch c.DefaultQuery("mode", model.ModeFullStack) {
+	case model.ModeVtaOnly:
+		c.JSON(http.StatusOK, gin.H{"cloudflare": "not_required"})
+		return
+	case model.ModeFullStack:
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "mode must be vta_only or full_stack"})
+		return
+	}
 	if !h.cfRequired(c) {
 		return
 	}
@@ -184,8 +193,7 @@ func (h *SetupHandler) Images(c *gin.Context) {
 type createSetupRequest struct {
 	Mode string `json:"mode"      binding:"required,oneof=vta_only full_stack"`
 	// Required on a managed session, globally unique, DNS-safe
-	// (setup.ValidateName) — becomes the session's subdomains: vta-<name>
-	// (plus mediator-<name> / dids-<name> for full_stack). Must be absent on a
+	// (setup.ValidateName). Used in the DID path and full_stack hostnames. Absent on a
 	// custom domain, whose labels are fixed.
 	VtaName string `json:"vta_name"`
 	// DomainID attaches the session to one of the caller's verified domains.
@@ -217,16 +225,15 @@ type createSetupRequest struct {
 
 // POST /api/v1/setup
 func (h *SetupHandler) Create(c *gin.Context) {
-	if !h.cfRequired(c) {
-		return
-	}
-
 	var req createSetupRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if h.ingressIP == "" || h.clusterDomain == "" {
+	if req.Mode == model.ModeFullStack && !h.cfRequired(c) {
+		return
+	}
+	if req.Mode == model.ModeFullStack && (h.ingressIP == "" || h.clusterDomain == "") {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "cluster not configured: CLUSTER_INGRESS_IP and CLUSTER_DOMAIN must be set"})
 		return
 	}
@@ -362,7 +369,6 @@ func (h *SetupHandler) Create(c *gin.Context) {
 
 	c.JSON(http.StatusCreated, gin.H{
 		"id":        session.VtaName,
-		"url":       session.PublicURL(),
 		"status":    session.Status,
 		"vta_image": req.VtaImage,
 	})
@@ -370,8 +376,7 @@ func (h *SetupHandler) Create(c *gin.Context) {
 
 // createManagedVtaOnlySession is the shared write path for an ordinary
 // VTA-only create and an admin load-test member. Validation, provider lookup
-// and capacity decisions stay with the caller; this function owns the atomic
-// DNS + row creation and starts the ordinary orchestrator.
+// and capacity decisions stay with the caller.
 func (h *SetupHandler) createManagedVtaOnlySession(
 	ctx context.Context,
 	userID uint,
@@ -391,23 +396,11 @@ func (h *SetupHandler) createManagedVtaOnlySession(
 	// One path component, not two: the globally unique VTA name is also the
 	// stable path served by the selected DID host.
 	vtaDidURL := target.infra.ServerURL + "/" + setup.VtaDidPath(req.VtaName)
-	subdomain := setup.VtaHost(h.appEnv, req.VtaName)
-	fqdn := subdomain + "." + h.clusterDomain
-
-	recordID, err := h.cf.CreateARecord(ctx, fqdn, h.ingressIP)
-	if err != nil {
-		status, err := cloudflareSetupError(err, "failed to create DNS record")
-		return nil, status, err
-	}
-
 	session := &model.SetupSession{
 		UserID:               userID,
 		Mode:                 model.ModeVtaOnly,
-		Status:               "dns_provisioned",
+		Status:               model.StatusSetupPending,
 		DomainType:           model.DomainManaged,
-		Domain:               h.clusterDomain,
-		Subdomain:            subdomain,
-		CFRecordID:           recordID,
 		VtaName:              req.VtaName,
 		MediatorDid:          target.infra.MediatorDid,
 		VtaDidUrl:            vtaDidURL,
@@ -430,7 +423,6 @@ func (h *SetupHandler) createManagedVtaOnlySession(
 		createErr = h.persistUserSession(ctx, session)
 	}
 	if createErr != nil {
-		_ = h.cf.DeleteRecord(ctx, recordID)
 		if errors.Is(createErr, errVTALimitReached) || errors.Is(createErr, errFullstackAccessRequired) {
 			return nil, http.StatusForbidden, createErr
 		}
@@ -794,13 +786,15 @@ func (h *SetupHandler) sessionDetail(session *model.SetupSession) gin.H {
 		"log_source":      h.logSource(),
 		"domain_type":     session.DomainType,
 		"domain":          session.Domain,
-		"url":             session.PublicURL(),
 		"vta_image":       session.VtaImage,
 		"vta_did":         session.VtaDid,
 		"mediator_did":    session.MediatorDid,
 		"did_hosting_did": session.DIDHostingDid,
 		"created_at":      session.CreatedAt,
 		"updated_at":      session.UpdatedAt,
+	}
+	if url := session.PublicURL(); url != "" {
+		resp["url"] = url
 	}
 	if session.ConnectionSource == model.ConnectionExternal {
 		resp["did_log_url"] = session.VtaDidUrl + "/did.jsonl"
@@ -929,7 +923,10 @@ func (h *SetupHandler) teardownVtaOnlySession(ctx context.Context, session *mode
 		isPoolSession = result.Error == nil
 	}
 
-	if h.cf != nil && session.CFRecordID != "" {
+	if session.CFRecordID != "" {
+		if h.cf == nil {
+			return http.StatusServiceUnavailable, errors.New("Cloudflare is required to remove this session's existing DNS record")
+		}
 		if err := h.cf.DeleteRecord(ctx, session.CFRecordID); err != nil {
 			return http.StatusBadGateway, fmt.Errorf("failed to delete DNS record: %w", err)
 		}
@@ -1093,7 +1090,7 @@ func (h *SetupHandler) streamSessionLogs(c *gin.Context, session *model.SetupSes
 		return
 	}
 
-	if session.Status == "dns_provisioned" {
+	if session.Status == model.StatusSetupPending || session.Status == "dns_provisioned" {
 		c.JSON(http.StatusConflict, gin.H{"error": "setup not started yet"})
 		return
 	}

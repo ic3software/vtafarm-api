@@ -35,8 +35,6 @@ func admission(t *testing.T, db *gorm.DB, count, available int) (*model.PoolBatc
 		Capacity: available,
 		Session: model.SetupSession{
 			Mode:                 model.ModeVtaOnly,
-			Domain:               "example.com",
-			Subdomain:            "vta-",
 			VtaImage:             "example/vta:test",
 			DidHostingServerURL:  "https://dids.example.com",
 			DidHostingControlURL: "https://dids.example.com",
@@ -93,6 +91,9 @@ func TestAdmitStoresOnlyBatchMembership(t *testing.T) {
 		var session model.SetupSession
 		if err := db.First(&session, membership.SessionID).Error; err != nil {
 			t.Fatal(err)
+		}
+		if session.FQDN() != "" || session.CFRecordID != "" || session.VtaDidUrl != "https://dids.example.com/"+session.VtaName+"-vta" {
+			t.Fatal("pool admission must use the shared DID host without allocating a public hostname")
 		}
 		if session.Status != model.StatusPoolCreating || session.UserID == 0 {
 			t.Fatalf("session not admitted as a real owned VTA: %+v", session)
