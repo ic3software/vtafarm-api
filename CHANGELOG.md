@@ -1,5 +1,28 @@
 # Changelog
 
+## [v0.25.0] - 2026-12-13
+
+### Breaking
+
+- New VTA-only agents, including pool and load test agents, have no public
+  hostname or Ingress. REST listens on loopback for health checks. Clients
+  must reach the agent by DID through its mediator. Full Stack and existing
+  VTA-only agents keep their public endpoints.
+- For new VTA-only sessions, `POST /api/v1/setup` returns `setup_pending`
+  and omits `url`. Clients must also handle `dns_provisioned` on older
+  sessions and an absent `url` in session details.
+
+### Added
+
+- `POST /api/v1/setup/validate?mode=vta_only` skips Cloudflare checks.
+  Omitting `mode` still validates Full Stack DNS.
+- Operators can use [`migrate-private-vta`][migration] to preview, migrate
+  or roll back eligible legacy sessions while preserving the agent's DID
+  and volume. Migration is opt-in. Both migration and rollback interrupt
+  the agent.
+
+[migration]: https://github.com/ic3software/vtafarm-api/blob/v0.25.0/docs/migrate-private-vta.md
+
 ## [v0.24.1] - 2026-12-10
 
 ### Added
