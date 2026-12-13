@@ -1,0 +1,290 @@
+// Package privatevta migrates Farm-managed VTA-only sessions in place.
+package privatevta
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/ic3software/vtafarm-api/internal/cloudflare"
+	"github.com/ic3software/vtafarm-api/internal/config"
+	"github.com/ic3software/vtafarm-api/internal/database"
+	"github.com/ic3software/vtafarm-api/internal/didhosting"
+	"github.com/ic3software/vtafarm-api/internal/k8s"
+	"github.com/ic3software/vtafarm-api/internal/model"
+	"github.com/ic3software/vtafarm-api/internal/setup"
+	"github.com/ic3software/vtafarm-api/internal/webvh"
+)
+
+type options struct {
+	id                              uint
+	list, all, apply, rollback, dry bool
+}
+
+func parse(args []string) (options, error) {
+	var o options
+	f := flag.NewFlagSet("migrate-private-vta", flag.ContinueOnError)
+	f.UintVar(&o.id, "session-id", 0, "numeric VTA-only session ID")
+	f.BoolVar(&o.list, "list", false, "list running legacy VTA-only sessions")
+	f.BoolVar(&o.all, "all", false, "process all eligible legacy sessions sequentially")
+	f.BoolVar(&o.apply, "apply", false, "migrate in place (brief downtime)")
+	f.BoolVar(&o.rollback, "rollback", false, "restore one migrated session")
+	f.BoolVar(&o.dry, "dry-run", false, "preview without writes (default without --apply or --rollback)")
+	if err := f.Parse(args); err != nil {
+		return o, err
+	}
+	var explicitID bool
+	f.Visit(func(f *flag.Flag) {
+		if f.Name == "session-id" {
+			explicitID = true
+		}
+	})
+	if (explicitID && o.id == 0) || f.NArg() != 0 || (o.list && (o.id != 0 || o.all || o.apply || o.rollback || o.dry)) ||
+		(!o.list && (o.id > 0) == o.all) || (o.apply && (o.rollback || o.dry)) || (o.rollback && o.all) {
+		return o, errors.New("use --list, --session-id N [--apply | --rollback] or --all [--apply]; --dry-run previews")
+	}
+	return o, nil
+}
+
+func Run(ctx context.Context, cfg *config.Config, args []string) error {
+	o, err := parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	db, err := database.Connect(cfg)
+	if err != nil {
+		return errors.New("cannot connect to Farm database")
+	}
+	ids := []uint{o.id}
+	if o.list || o.all {
+		var sessions []model.SetupSession
+		if err = db.WithContext(ctx).Select("id", "connection_source", "domain_type", "provider_session_id", "load_test_run_id").
+			Where("mode = ? AND status = ? AND subdomain <> ''", model.ModeVtaOnly, "running").Order("id").Find(&sessions).Error; err != nil {
+			return err
+		}
+		ids = nil
+		for _, s := range sessions {
+			if s.ConnectionSource == model.ConnectionExternal || s.IsOrphaned() || s.DomainType != model.DomainManaged || s.LoadTestRunID != nil {
+				fmt.Printf("session %d: skipped (unsupported hosting or load test)\n", s.ID)
+				continue
+			}
+			ids = append(ids, s.ID)
+			if o.list {
+				fmt.Printf("session %d: legacy VTA-only\n", s.ID)
+			}
+		}
+		if o.list || len(ids) == 0 {
+			return nil
+		}
+	}
+	if cfg.Cloudflare.APIToken == "" || cfg.Cloudflare.ZoneID == "" || cfg.ClusterDomain == "" || net.ParseIP(cfg.ClusterIngressIP).To4() == nil {
+		return errors.New("configure Cloudflare, CLUSTER_DOMAIN and CLUSTER_INGRESS_IP")
+	}
+	k, err := k8s.NewClient(cfg)
+	if err != nil {
+		return errors.New("cannot initialize Kubernetes client")
+	}
+	factory := didhosting.NewFactory(cfg.DidHosting.Did, cfg.DidHosting.PrivateKey)
+	preview := o.dry || (!o.apply && !o.rollback)
+	for _, id := range ids {
+		fmt.Printf("session %d: ", id)
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var s model.SetupSession
+			query := tx.Session(&gorm.Session{})
+			if !preview {
+				query = query.Clauses(clause.Locking{Strength: "UPDATE", Options: "NOWAIT"})
+			}
+			if e := query.First(&s, id).Error; e != nil {
+				return e
+			}
+			if s.Mode != model.ModeVtaOnly || s.Status != "running" {
+				return errors.New("requires a running VTA-only session")
+			}
+			if !o.rollback && s.Subdomain == "" && s.Domain == "" && s.CFRecordID == "" {
+				fmt.Println("already private")
+				return nil
+			}
+			var busy int64
+			if e := tx.Model(&model.UpgradeTask{}).Where("session_id = ? AND status IN ?", id, []string{model.UpgradeTaskPending, model.UpgradeTaskRunning, model.UpgradeTaskRollingBack}).Count(&busy).Error; e != nil {
+				return e
+			}
+			if busy > 0 {
+				return errors.New("an image upgrade is pending or active")
+			}
+			m := migration{
+				s: s, k: k, ns: k.UserNamespace(strconv.FormatUint(uint64(s.UserID), 10)),
+				resolver: webvh.NewResolver(10 * time.Second),
+				dns:      cloudflare.New(cfg.Cloudflare.APIToken, cfg.Cloudflare.ZoneID),
+				ip:       cfg.ClusterIngressIP,
+			}
+			if e := m.validate(cfg); e != nil {
+				return e
+			}
+			host, e := factory.For(s.DidHostingControlURL, s.DIDHostingDid)
+			if e != nil {
+				return errors.New("check the Farm DID hosting configuration and credentials")
+			}
+			m.host = host
+			sessionCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+			defer cancel()
+			updates, e := m.run(sessionCtx, !o.rollback, preview)
+			if e != nil || preview {
+				return e
+			}
+			result := tx.Model(&s).Updates(updates)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return errors.New("session disappeared during migration")
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("session %d: %w", id, err)
+		}
+		if !preview {
+			fmt.Printf("session %d: done\n", id)
+		}
+	}
+	return nil
+}
+
+type migration struct {
+	s                                           model.SetupSession
+	k                                           cluster
+	dns                                         dnsClient
+	resolver                                    history
+	host                                        publisher
+	ns, ip, domain, label, fqdn, path, original string
+}
+
+func (m *migration) url() string { return "https://" + m.fqdn }
+
+func (m *migration) validate(cfg *config.Config) error {
+	s := m.s
+	if s.Mode != model.ModeVtaOnly || s.Status != "running" || s.DomainType != model.DomainManaged || s.DomainID != nil || s.LoadTestRunID != nil || s.IsOrphaned() ||
+		(s.ConnectionSource != model.ConnectionPlatform && s.ConnectionSource != model.ConnectionInFarm) || s.MediatorDid == "" || s.DIDHostingDid == "" || s.VtaImage == "" || setup.ValidateName(s.VtaName) != nil {
+		return errors.New("only running Farm-hosted managed VTA-only sessions are supported")
+	}
+	m.label, _, _, _ = setup.FullStackHosts(cfg.AppEnv, s.VtaName, "")
+	m.domain = cfg.ClusterDomain
+	m.fqdn = m.label + "." + m.domain
+	if (s.Domain != "" || s.Subdomain != "" || s.CFRecordID != "") && (s.Domain != m.domain || s.Subdomain != m.label || s.CFRecordID == "") {
+		return errors.New("legacy hostname or record does not match this environment")
+	}
+	m.path = setup.VtaDidPath(s.VtaName)
+	u, err := url.Parse(s.DidHostingServerURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Hostname() == m.fqdn || u.Path != "" || u.RawQuery != "" || u.Fragment != "" ||
+		s.DidHostingControlURL != s.DidHostingServerURL || s.VtaDidUrl != s.DidHostingServerURL+"/"+m.path || !strings.HasSuffix(s.VtaDid, ":"+u.Host+":"+m.path) {
+		return errors.New("VTA DID and Farm hosting origin or path do not match")
+	}
+	return nil
+}
+
+func (m *migration) run(ctx context.Context, private, preview bool) (map[string]any, error) {
+	d, err := m.workload(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m.original = d.Annotations[checkpoint]
+	fresh := m.original == ""
+	if *d.Spec.Replicas == 0 && d.Annotations[maintenance] != "true" {
+		return nil, errors.New("refusing an independently scaled-down VTA")
+	}
+	if fresh && (!private || *d.Spec.Replicas != 1 || d.Spec.Template.Spec.Containers[0].ReadinessProbe.Exec != nil) {
+		return nil, errors.New("missing migration checkpoint or unexpected legacy state")
+	}
+	if err = m.routes(ctx, false, fresh); err != nil {
+		return nil, err
+	}
+	id, err := m.record(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if fresh && id == "" {
+		return nil, errors.New("managed Cloudflare record missing")
+	}
+	remote, err := m.published(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if fresh {
+		m.original = remote[len(remote)-1].Version
+	}
+	_, changed, err := m.edit(remote, private)
+	if err != nil {
+		return nil, err
+	}
+	if *d.Spec.Replicas == 1 {
+		pod, _, e := m.k.RunningPod(ctx, m.ns, m.selector())
+		if e != nil && fresh {
+			return nil, e
+		}
+		if e == nil {
+			raw, e := m.readConfig(ctx, pod)
+			if e != nil {
+				return nil, e
+			}
+			if _, e = m.config(raw, private); e != nil {
+				return nil, e
+			}
+			if fresh {
+				if strings.HasPrefix(m.s.MediatorDid, "did:webvh:") {
+					if _, e := m.resolver.ResolveLog(ctx, m.s.MediatorDid); e != nil {
+						return nil, errors.New("mediator DID is not resolvable")
+					}
+				}
+				logs, e := m.k.PodLogsSnapshot(ctx, m.ns, m.selector(), 2000)
+				if e != nil || messagingState(logs) < 0 {
+					return nil, errors.New("check current mediator connection before migrating")
+				}
+				if messagingState(logs) == 0 {
+					fmt.Println("no recent mediator startup event; check wallet connectivity before applying")
+				}
+			}
+			const tools = `for tool in curl sha256sum mktemp cut sleep; do command -v "$tool" >/dev/null; done
+vta did-mgmt dids edit --help >/dev/null
+vta did-mgmt dids get-log --help >/dev/null`
+			if _, e = m.exec(ctx, pod, []string{"sh", "-ec", tools}, nil); e != nil {
+				return nil, errors.New("image lacks required VTA CLI or curl tools")
+			}
+		}
+	}
+	target := "loopback REST, exec probes, remove ingress/service/DNS"
+	if !private {
+		target = "public REST, HTTP probes, restore service/ingress/DNS"
+	}
+	fmt.Printf("dry-run=%t, signed DID update=%t, %s\n", preview, changed, target)
+	if preview {
+		return nil, nil
+	}
+	fmt.Println("  stop VTA and open maintenance pod")
+	if err = m.offline(ctx, d, private); err != nil {
+		return nil, err
+	}
+	fmt.Println("  verify restarted VTA before changing routes")
+	if err = m.verifyRunning(ctx, private); err != nil {
+		return nil, err
+	}
+	remote, err = m.published(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, changed, err = m.edit(remote, private); err != nil || changed {
+		return nil, errors.New("published DID verification failed")
+	}
+	return m.finish(ctx, private)
+}

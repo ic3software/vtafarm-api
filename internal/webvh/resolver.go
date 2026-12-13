@@ -127,6 +127,26 @@ func HostingBaseURL(did string) (string, error) {
 // ResolveDocument returns the current DID document only after validating the
 // complete did:webvh history.
 func (r *Resolver) ResolveDocument(ctx context.Context, did string) ([]byte, error) {
+	body, err := r.fetchLog(ctx, did)
+	if err != nil {
+		return nil, err
+	}
+	return r.ValidateLog(body, did)
+}
+
+// ResolveLog returns the verified history for version-checked updates.
+func (r *Resolver) ResolveLog(ctx context.Context, did string) ([]byte, error) {
+	body, err := r.fetchLog(ctx, did)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := r.ValidateLog(body, did); err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+func (r *Resolver) fetchLog(ctx context.Context, did string) ([]byte, error) {
 	if r == nil || r.client == nil || r.lookupIP == nil || r.now == nil || r.maxResponseBytes <= 0 || r.clockSkew < 0 {
 		return nil, errors.New("did:webvh resolver is not configured")
 	}
@@ -164,10 +184,14 @@ func (r *Resolver) ResolveDocument(ctx context.Context, did string) ([]byte, err
 	if err != nil {
 		return nil, errors.New("read DID log")
 	}
+	return body, nil
+}
+
+// ValidateLog checks the local signer's output before sending it to the host.
+func (r *Resolver) ValidateLog(body []byte, did string) ([]byte, error) {
 	if int64(len(body)) > r.maxResponseBytes {
 		return nil, errors.New("DID log exceeds the response limit")
 	}
-
 	document, err := validateLog(body, did, r.now(), r.clockSkew)
 	if err != nil {
 		return nil, fmt.Errorf("validate DID log: %w", err)

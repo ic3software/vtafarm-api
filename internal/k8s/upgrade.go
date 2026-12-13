@@ -320,3 +320,39 @@ func (c *Client) DeploymentRollout(ctx context.Context, ns, name, image string) 
 
 	return status, nil
 }
+
+// SetVTAProbeMode switches only the Farm's standard VTA probes. A custom
+// operator probe needs manual review before changing the listener.
+func SetVTAProbeMode(d *appsv1.Deployment, private bool) error {
+	if d.Labels["app"] != "vta" || len(d.Spec.Template.Spec.Containers) != 1 {
+		return fmt.Errorf("expected a VTA-only Deployment")
+	}
+	c := &d.Spec.Template.Spec.Containers[0]
+	if len(c.Ports) != 1 || c.Ports[0].ContainerPort != 8100 {
+		return fmt.Errorf("expected VTA port 8100")
+	}
+	for _, p := range []struct {
+		probe            *corev1.Probe
+		path             string
+		period, failures int32
+	}{
+		{c.StartupProbe, "/livez", 2, 60}, {c.LivenessProbe, "/livez", 10, 3}, {c.ReadinessProbe, "/readyz", 2, 3},
+	} {
+		if p.probe == nil || !isManagedProbe(p.probe, 8100, p.period, p.failures, p.path) || p.probe.InitialDelaySeconds != 0 || p.probe.SuccessThreshold > 1 || p.probe.TerminationGracePeriodSeconds != nil {
+			return fmt.Errorf("unexpected VTA probe for %s", p.path)
+		}
+		if h := p.probe.HTTPGet; h != nil && (h.Host != "" || len(h.HTTPHeaders) != 0 || (h.Scheme != "" && h.Scheme != corev1.URISchemeHTTP)) {
+			return fmt.Errorf("custom VTA HTTP probe")
+		}
+	}
+	if private {
+		if d.Annotations == nil {
+			d.Annotations = make(map[string]string)
+		}
+		d.Annotations[loopbackHealthAnnotation] = "true"
+	} else {
+		delete(d.Annotations, loopbackHealthAnnotation)
+	}
+	reconcileUpgradeHealthProbes(d)
+	return nil
+}

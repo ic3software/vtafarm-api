@@ -235,6 +235,11 @@ make migrate-down                        # roll back one step
 
 ---
 
+## Legacy VTA-only agents
+
+See [Move a legacy VTA-only session to loopback REST](docs/migrate-private-vta.md)
+for preview, migration and rollback commands.
+
 ## Automatic image rollback
 
 Image upgrades restore the task's recorded previous image when the target
