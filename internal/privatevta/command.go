@@ -14,6 +14,7 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
 
 	"github.com/ic3software/vtafarm-api/internal/cloudflare"
 	"github.com/ic3software/vtafarm-api/internal/config"
@@ -67,6 +68,7 @@ func Run(ctx context.Context, cfg *config.Config, args []string) error {
 	if err != nil {
 		return errors.New("cannot connect to Farm database")
 	}
+	db = db.Session(&gorm.Session{Logger: db.Logger.LogMode(logger.Error)})
 	ids := []uint{o.id}
 	if o.list || o.all {
 		var sessions []model.SetupSession
@@ -99,7 +101,7 @@ func Run(ctx context.Context, cfg *config.Config, args []string) error {
 	factory := didhosting.NewFactory(cfg.DidHosting.Did, cfg.DidHosting.PrivateKey)
 	preview := o.dry || (!o.apply && !o.rollback)
 	for _, id := range ids {
-		fmt.Printf("session %d: ", id)
+		var outcome string
 		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			var s model.SetupSession
 			query := tx.Session(&gorm.Session{})
@@ -113,7 +115,7 @@ func Run(ctx context.Context, cfg *config.Config, args []string) error {
 				return errors.New("requires a running VTA-only session")
 			}
 			if !o.rollback && s.Subdomain == "" && s.Domain == "" && s.CFRecordID == "" {
-				fmt.Println("already private")
+				outcome = "Already private. No migration needed."
 				return nil
 			}
 			var busy int64
@@ -140,8 +142,12 @@ func Run(ctx context.Context, cfg *config.Config, args []string) error {
 			sessionCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 			defer cancel()
 			updates, e := m.run(sessionCtx, !o.rollback, preview)
-			if e != nil || preview {
+			if e != nil {
 				return e
+			}
+			if preview {
+				outcome = m.previewResult(o.rollback)
+				return nil
 			}
 			result := tx.Model(&s).Updates(updates)
 			if result.Error != nil {
@@ -150,14 +156,16 @@ func Run(ctx context.Context, cfg *config.Config, args []string) error {
 			if result.RowsAffected != 1 {
 				return errors.New("session disappeared during migration")
 			}
+			outcome = "Migration complete."
+			if o.rollback {
+				outcome = "Rollback complete."
+			}
 			return nil
 		})
 		if err != nil {
 			return fmt.Errorf("session %d: %w", id, err)
 		}
-		if !preview {
-			fmt.Printf("session %d: done\n", id)
-		}
+		fmt.Printf("Session %d: %s\n", id, outcome)
 	}
 	return nil
 }
@@ -168,7 +176,18 @@ type migration struct {
 	dns                                         dnsClient
 	resolver                                    history
 	host                                        publisher
+	previewWarning                              string
 	ns, ip, domain, label, fqdn, path, original string
+}
+
+func (m *migration) previewResult(rollback bool) string {
+	if m.previewWarning != "" {
+		return "Dry run needs review. " + m.previewWarning + " No changes made."
+	}
+	if rollback {
+		return "Dry run passed. Ready to roll back. No changes made."
+	}
+	return "Dry run passed. Ready to migrate. No changes made."
 }
 
 func (m *migration) url() string { return "https://" + m.fqdn }
@@ -228,12 +247,14 @@ func (m *migration) run(ctx context.Context, private, preview bool) (map[string]
 	if err != nil {
 		return nil, err
 	}
+	m.previewWarning = "No running pod to check configuration and CLI support."
 	if *d.Spec.Replicas == 1 {
 		pod, _, e := m.k.RunningPod(ctx, m.ns, m.selector())
 		if e != nil && fresh {
 			return nil, e
 		}
 		if e == nil {
+			m.previewWarning = ""
 			raw, e := m.readConfig(ctx, pod)
 			if e != nil {
 				return nil, e
@@ -252,7 +273,10 @@ func (m *migration) run(ctx context.Context, private, preview bool) (map[string]
 					return nil, errors.New("check current mediator connection before migrating")
 				}
 				if messagingState(logs) == 0 {
-					fmt.Println("no recent mediator startup event; check wallet connectivity before applying")
+					m.previewWarning = "No recent mediator connection event. Verify wallet connectivity before applying."
+					if !preview {
+						fmt.Println(m.previewWarning)
+					}
 				}
 			}
 			const tools = `for tool in curl sha256sum mktemp cut sleep; do command -v "$tool" >/dev/null; done
@@ -263,11 +287,21 @@ vta did-mgmt dids get-log --help >/dev/null`
 			}
 		}
 	}
-	target := "loopback REST, exec probes, remove ingress/service/DNS"
-	if !private {
-		target = "public REST, HTTP probes, restore service/ingress/DNS"
+	fmt.Printf("Session %d plan (brief downtime)\n", m.s.ID)
+	switch {
+	case !changed:
+		fmt.Println("  The published DID document already matches the target.")
+	case private:
+		fmt.Println("  Remove VTARest from the DID document, sign and publish the update.")
+	default:
+		fmt.Println("  Restore VTARest in the DID document, sign and publish the update.")
 	}
-	fmt.Printf("dry-run=%t, signed DID update=%t, %s\n", preview, changed, target)
+	if private {
+		fmt.Println("  Bind REST to localhost and switch probes to exec.")
+		fmt.Println("  Remove the Ingress, Service and public DNS record after verification.")
+	} else {
+		fmt.Println("  Restore public REST, HTTP probes, Service, Ingress and DNS.")
+	}
 	if preview {
 		return nil, nil
 	}

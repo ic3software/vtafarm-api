@@ -202,11 +202,31 @@ func (r *rig) ExecInput(_ context.Context, ns, pod, container string, cmd []stri
 	return "", nil
 }
 
+type noMediatorLogs struct{ *rig }
+
+func (noMediatorLogs) PodLogsSnapshot(context.Context, string, string, int64) (string, error) {
+	return "", nil
+}
+
+func TestPreviewNeedsReviewWithoutMediatorEvidence(t *testing.T) {
+	m, r := fixture(t)
+	m.k = noMediatorLogs{r}
+	if _, err := m.run(t.Context(), true, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.previewResult(false); !strings.Contains(got, "needs review") || strings.Contains(got, "Ready") {
+		t.Fatal(got)
+	}
+}
+
 func TestPreviewApplyAndRollback(t *testing.T) {
 	m, r := fixture(t)
 	ctx := t.Context()
 	if _, err := m.run(ctx, true, true); err != nil {
 		t.Fatal(err)
+	}
+	if got := m.previewResult(false); got != "Dry run passed. Ready to migrate. No changes made." {
+		t.Fatal(got)
 	}
 	for _, a := range r.client.Actions() {
 		if a.GetVerb() != "get" {
@@ -236,6 +256,12 @@ func TestPreviewApplyAndRollback(t *testing.T) {
 		t.Fatal("wrong document")
 	}
 	m.s.Domain, m.s.Subdomain, m.s.CFRecordID = "", "", ""
+	if _, err := m.run(ctx, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.previewResult(true); got != "Dry run passed. Ready to roll back. No changes made." {
+		t.Fatal(got)
+	}
 	fields, err = m.run(ctx, false, false)
 	if err != nil {
 		t.Fatal(err)
