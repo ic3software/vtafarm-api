@@ -2,6 +2,7 @@
 package privatevta
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -114,6 +115,9 @@ func Run(ctx context.Context, cfg *config.Config, args []string) error {
 			if s.Mode != model.ModeVtaOnly || s.Status != "running" {
 				return errors.New("requires a running VTA-only session")
 			}
+			if s.PublicRESTBusy() {
+				return errors.New("public REST change in progress")
+			}
 			if !o.rollback && s.Subdomain == "" && s.Domain == "" && s.CFRecordID == "" {
 				outcome = "Already private. No migration needed."
 				return nil
@@ -176,6 +180,8 @@ type migration struct {
 	dns                                         dnsClient
 	resolver                                    history
 	host                                        publisher
+	selfService                                 bool
+	expectedHead                                string
 	previewWarning                              string
 	ns, ip, domain, label, fqdn, path, original string
 }
@@ -223,17 +229,27 @@ func (m *migration) run(ctx context.Context, private, preview bool) (map[string]
 	if *d.Spec.Replicas == 0 && d.Annotations[maintenance] != "true" {
 		return nil, errors.New("refusing an independently scaled-down VTA")
 	}
-	if fresh && (!private || *d.Spec.Replicas != 1 || d.Spec.Template.Spec.Containers[0].ReadinessProbe.Exec != nil) {
+	initialPrivate := fresh && m.selfService && m.s.FQDN() == ""
+	loopback := d.Spec.Template.Spec.Containers[0].ReadinessProbe.Exec != nil
+	if fresh && (*d.Spec.Replicas != 1 || loopback != initialPrivate || (!private && !initialPrivate)) {
 		return nil, errors.New("missing migration checkpoint or unexpected legacy state")
 	}
-	if err = m.routes(ctx, false, fresh); err != nil {
+	if err = m.routes(ctx, false, fresh && !initialPrivate); err != nil {
 		return nil, err
 	}
 	id, err := m.record(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if fresh && id == "" {
+	if initialPrivate && id != "" {
+		return nil, errors.New("public hostname already in use")
+	}
+	// For native sessions SessionDNS checks the owner comment. Pin the
+	// recovered ID before any route changes, including a failed enable's cleanup.
+	if m.selfService && m.s.CFRecordID == "" && id != "" {
+		m.s.CFRecordID = id
+	}
+	if fresh && !initialPrivate && id == "" {
 		return nil, errors.New("managed Cloudflare record missing")
 	}
 	remote, err := m.published(ctx)
@@ -242,6 +258,9 @@ func (m *migration) run(ctx context.Context, private, preview bool) (map[string]
 	}
 	if fresh {
 		m.original = remote[len(remote)-1].Version
+		if initialPrivate {
+			m.original = "private:" + m.original
+		}
 	}
 	_, changed, err := m.edit(remote, private)
 	if err != nil {
@@ -263,6 +282,10 @@ func (m *migration) run(ctx context.Context, private, preview bool) (map[string]
 				return nil, e
 			}
 			if fresh {
+				before, e := m.config(raw, initialPrivate)
+				if e != nil || !bytes.Equal(raw, before) {
+					return nil, errors.New("listener does not match the assigned hostname")
+				}
 				if strings.HasPrefix(m.s.MediatorDid, "did:webvh:") {
 					if _, e := m.resolver.ResolveLog(ctx, m.s.MediatorDid); e != nil {
 						return nil, errors.New("mediator DID is not resolvable")
@@ -313,7 +336,7 @@ vta did-mgmt dids get-log --help >/dev/null`
 	if err = m.verifyRunning(ctx, private); err != nil {
 		return nil, err
 	}
-	remote, err = m.published(ctx)
+	remote, err = m.confirmHead(ctx)
 	if err != nil {
 		return nil, err
 	}

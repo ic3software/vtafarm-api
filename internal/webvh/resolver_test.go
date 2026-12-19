@@ -141,3 +141,22 @@ func TestResolveDIDValidatesPublishedLog(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveLogRevalidatesCachedHistory(t *testing.T) {
+	fixture, err := os.ReadFile("testdata/rust-chain-simple.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := testResolver(clientFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("Cache-Control") != "no-cache" {
+			t.Fatal("no revalidation requested")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(fixture)))}, nil
+	}), func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("8.8.8.8")}}, nil
+	})
+	resolver.maxResponseBytes = int64(len(fixture))
+	if _, err := resolver.ResolveLog(t.Context(), rustFixtureDID); err != nil {
+		t.Fatal(err)
+	}
+}

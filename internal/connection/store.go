@@ -28,6 +28,7 @@ const (
 )
 
 var (
+	ErrPublicRESTBusy = errors.New("public REST access is changing")
 	ErrConflict       = errors.New("connection already claimed or VTA not ready")
 	ErrExpired        = errors.New("connection request expired; scan a new QR code")
 	ErrInvalidDID     = errors.New("administrator must be a valid Ed25519 did:key")
@@ -587,6 +588,9 @@ func Stop(ctx context.Context, db *gorm.DB, sessionID uint) error {
 		s, err := lockSession(tx, sessionID)
 		if err != nil {
 			return err
+		}
+		if s.PublicRESTBusy() {
+			return ErrPublicRESTBusy
 		}
 		if err := tx.Model(s).Update("status", "deleting").Error; err != nil {
 			return err

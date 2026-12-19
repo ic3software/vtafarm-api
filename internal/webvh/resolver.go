@@ -127,7 +127,7 @@ func HostingBaseURL(did string) (string, error) {
 // ResolveDocument returns the current DID document only after validating the
 // complete did:webvh history.
 func (r *Resolver) ResolveDocument(ctx context.Context, did string) ([]byte, error) {
-	body, err := r.fetchLog(ctx, did)
+	body, err := r.fetchLog(ctx, did, false)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +136,7 @@ func (r *Resolver) ResolveDocument(ctx context.Context, did string) ([]byte, err
 
 // ResolveLog returns the verified history for version-checked updates.
 func (r *Resolver) ResolveLog(ctx context.Context, did string) ([]byte, error) {
-	body, err := r.fetchLog(ctx, did)
+	body, err := r.fetchLog(ctx, did, true)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +146,7 @@ func (r *Resolver) ResolveLog(ctx context.Context, did string) ([]byte, error) {
 	return body, nil
 }
 
-func (r *Resolver) fetchLog(ctx context.Context, did string) ([]byte, error) {
+func (r *Resolver) fetchLog(ctx context.Context, did string, revalidate bool) ([]byte, error) {
 	if r == nil || r.client == nil || r.lookupIP == nil || r.now == nil || r.maxResponseBytes <= 0 || r.clockSkew < 0 {
 		return nil, errors.New("did:webvh resolver is not configured")
 	}
@@ -172,6 +172,9 @@ func (r *Resolver) fetchLog(ctx context.Context, did string) ([]byte, error) {
 		return nil, errors.New("create DID log request")
 	}
 	request.Header.Set("Accept", "application/jsonl, application/x-jsonlines;q=0.9")
+	if revalidate {
+		request.Header.Set("Cache-Control", "no-cache")
+	}
 	response, err := r.client.Do(request)
 	if err != nil {
 		return nil, errors.New("fetch DID log")

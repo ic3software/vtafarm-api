@@ -13,12 +13,14 @@ import (
 
 const baseURL = "https://api.cloudflare.com/client/v4"
 
+var ErrRecordOwner = errors.New("cloudflare: record belongs to another owner")
 var ErrAccessDenied = errors.New("cloudflare: access denied")
 
 type Client struct {
-	apiToken string
-	zoneID   string
-	http     *http.Client
+	apiToken    string
+	recordOwner string
+	zoneID      string
+	http        *http.Client
 }
 
 type DNSRecord struct {
@@ -27,6 +29,7 @@ type DNSRecord struct {
 	Name    string `json:"name"`
 	Content string `json:"content"`
 	Proxied bool   `json:"proxied"`
+	Comment string `json:"comment,omitempty"`
 }
 
 type createRecordRequest struct {
@@ -35,6 +38,7 @@ type createRecordRequest struct {
 	Content string `json:"content"`
 	TTL     int    `json:"ttl"`
 	Proxied bool   `json:"proxied"`
+	Comment string `json:"comment,omitempty"`
 }
 
 type apiResponse[T any] struct {
@@ -61,6 +65,13 @@ func New(apiToken, zoneID string) *Client {
 			},
 		},
 	}
+}
+
+// ForRecordOwner prevents adopting another record when a create succeeded
+// but its response or the subsequent database commit was lost.
+func (c Client) ForRecordOwner(owner string) *Client {
+	c.recordOwner = owner
+	return &c
 }
 
 func (c *Client) do(req *http.Request) (*http.Response, error) {
@@ -104,6 +115,7 @@ func (c *Client) CreateARecord(ctx context.Context, name, ip string) (string, er
 		Content: ip,
 		TTL:     1, // 1 = automatic
 		Proxied: true,
+		Comment: c.recordOwner,
 	})
 	if err != nil {
 		return "", err
@@ -170,6 +182,9 @@ func (c *Client) FindARecord(ctx context.Context, name, ip string) (string, erro
 	}
 	if len(result.Result) == 1 {
 		record := result.Result[0]
+		if c.recordOwner != "" && record.Comment != c.recordOwner {
+			return "", ErrRecordOwner
+		}
 		if record.Name != name || record.Type != "A" || record.ID == "" || record.Content != ip || !record.Proxied {
 			return "", fmt.Errorf("cloudflare: A record for %s has unexpected target or proxy mode", name)
 		}

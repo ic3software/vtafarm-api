@@ -21,6 +21,7 @@ import (
 	"github.com/ic3software/vtafarm-api/internal/logquery"
 	"github.com/ic3software/vtafarm-api/internal/middleware"
 	"github.com/ic3software/vtafarm-api/internal/model"
+	"github.com/ic3software/vtafarm-api/internal/privatevta"
 	"github.com/ic3software/vtafarm-api/internal/setup"
 )
 
@@ -41,6 +42,9 @@ type SetupHandler struct {
 	ghcr         *ghcr.Client // nil when not configured
 	capacity     *CapacityService
 	mobileWorker *additionalMobileWorker
+
+	publicRESTChange  func(context.Context, model.SetupSession, bool) (map[string]any, error)
+	publicRESTContext context.Context
 
 	// full_stack mode
 	mediatorGhcr      *ghcr.Client // nil when not configured
@@ -758,7 +762,9 @@ func (h *SetupHandler) List(c *gin.Context) {
 				"vtc":      "https://" + s.VtcFQDN(),
 			}
 		} else {
-			it.URL = s.PublicURL()
+			if s.PublicRESTState == "" {
+				it.URL = s.PublicURL()
+			}
 			it.ConnectionSource = s.ConnectionSource
 			it.ProviderGone = s.IsOrphaned()
 		}
@@ -793,7 +799,7 @@ func (h *SetupHandler) sessionDetail(session *model.SetupSession) gin.H {
 		"created_at":      session.CreatedAt,
 		"updated_at":      session.UpdatedAt,
 	}
-	if url := session.PublicURL(); url != "" {
+	if url := session.PublicURL(); url != "" && session.PublicRESTState == "" {
 		resp["url"] = url
 	}
 	if session.ConnectionSource == model.ConnectionExternal {
@@ -804,6 +810,9 @@ func (h *SetupHandler) sessionDetail(session *model.SetupSession) gin.H {
 	}
 	if failedStage := session.FailureStage(); failedStage != "" {
 		resp["failed_stage"] = failedStage
+	}
+	if h.publicRESTEligible(session) {
+		resp["public_rest"] = publicRESTDetails(session)
 	}
 	h.describeConnection(resp, session)
 	return resp
@@ -876,6 +885,10 @@ func (h *SetupHandler) teardownSession(c *gin.Context, session *model.SetupSessi
 		return
 	}
 	if err := h.prepareSessionTeardown(c.Request.Context(), session.ID); err != nil {
+		if errors.Is(err, connection.ErrPublicRESTBusy) {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Unable to stop provisioning before deletion. Please retry."})
 		return
 	}
@@ -888,6 +901,11 @@ func (h *SetupHandler) teardownSession(c *gin.Context, session *model.SetupSessi
 
 	if session.IsFullStack() {
 		h.deleteFullStack(c, session)
+		return
+	}
+	// A REST change could have committed between the initial lookup and Stop.
+	if err := h.db.First(session, session.ID).Error; err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": "Could not reload session for deletion"})
 		return
 	}
 	if status, err := h.teardownVtaOnlySession(c.Request.Context(), session); err != nil {
@@ -923,6 +941,18 @@ func (h *SetupHandler) teardownVtaOnlySession(ctx context.Context, session *mode
 		isPoolSession = result.Error == nil
 	}
 
+	// DNS may have been created before a failed worker could save the ID.
+	if session.PublicRESTState != "" && session.CFRecordID == "" {
+		if h.cf == nil || h.clusterDomain == "" || h.ingressIP == "" {
+			return http.StatusServiceUnavailable, errors.New("DNS is required to check for a partially created public endpoint")
+		}
+		label, _, _, _ := setup.FullStackHosts(h.appEnv, session.VtaName, "")
+		id, err := privatevta.SessionDNS(h.cf, *session).FindARecord(ctx, label+"."+h.clusterDomain, h.ingressIP)
+		if err != nil && !errors.Is(err, cloudflare.ErrRecordOwner) {
+			return http.StatusBadGateway, errors.New("could not verify public DNS ownership")
+		}
+		session.CFRecordID = id
+	}
 	if session.CFRecordID != "" {
 		if h.cf == nil {
 			return http.StatusServiceUnavailable, errors.New("Cloudflare is required to remove this session's existing DNS record")

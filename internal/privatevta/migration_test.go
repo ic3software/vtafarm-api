@@ -381,3 +381,86 @@ func TestMessagingStateRespectsEventOrder(t *testing.T) {
 		t.Fatal("mediator state")
 	}
 }
+
+func TestNativePrivateRESTCycle(t *testing.T) {
+	m, r := fixture(t)
+	ctx := t.Context()
+	// Build a private genesis with no historical VTARest or migration checkpoint.
+	m.original = "1-a"
+	l, _ := entries([]byte(r.local))
+	doc, _, err := m.edit(l, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.local = fmt.Sprintf("{\"versionId\":\"1-a\",\"state\":%s}\n", doc)
+	r.remote = r.local
+	raw, err := m.config([]byte(r.raw), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.raw = string(raw)
+	d, err := m.workload(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = k8s.SetVTAProbeMode(d, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.client.AppsV1().Deployments(m.ns).Update(ctx, d, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.finish(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	m.s.Domain, m.s.Subdomain, m.s.CFRecordID = "", "", ""
+	if _, err = m.run(ctx, false, true); err == nil {
+		t.Fatal("operator rollback must still require a checkpoint")
+	}
+	m.selfService = true
+	for i, private := range []bool{false, true, false, true} {
+		fields, err := m.run(ctx, private, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.s.Domain, m.s.Subdomain, m.s.CFRecordID = fields["domain"].(string), fields["subdomain"].(string), fields["cf_record_id"].(string)
+		log, _ := entries([]byte(r.remote))
+		head := log[len(log)-1].State
+		if len(log) != i+2 || (m.s.PublicURL() == "") != private || strings.Contains(r.raw, "public_url") == private || (r.id == "") != private {
+			t.Fatal("inconsistent public REST state")
+		}
+		if private && !sameJSON(head, doc) {
+			t.Fatal("changed non-REST services")
+		}
+		if !private && (!bytes.Contains(head, []byte(m.url())) || bytes.Count(head, []byte("VTARest")) != 1) {
+			t.Fatal("incorrect public service")
+		}
+	}
+}
+
+type staleHistory struct {
+	*rig
+	cached string
+}
+
+func (s staleHistory) ResolveLog(context.Context, string) ([]byte, error) {
+	return []byte(s.cached), nil
+}
+
+func TestStalePublishedHeadRestartsBeforeWaiting(t *testing.T) {
+	m, r := fixture(t)
+	m.selfService = true
+	m.resolver = staleHistory{r, r.remote}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := m.run(ctx, true, false); err == nil || !strings.Contains(err.Error(), "head not confirmed") {
+		t.Fatalf("expected stale publication: %v", err)
+	}
+	d, err := m.workload(t.Context())
+	if err != nil || *d.Spec.Replicas != 1 || d.Spec.Template.Spec.Containers[0].ReadinessProbe.Exec == nil || r.id == "" || strings.Contains(r.raw, "public_url") {
+		t.Fatal("listener must already be private, with cleanup pending")
+	}
+	m.resolver = r
+	if _, err = m.run(t.Context(), true, false); err != nil || r.edits != 1 || r.id != "" {
+		t.Fatalf("recovery: %v", err)
+	}
+}

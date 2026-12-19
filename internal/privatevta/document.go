@@ -52,8 +52,9 @@ func (m *migration) edit(log []entry, private bool) (json.RawMessage, bool, erro
 	}
 	var saved json.RawMessage
 	var pos int
+	version, initiallyPrivate := strings.CutPrefix(m.original, "private:")
 	for _, e := range log {
-		if e.Version != m.original {
+		if e.Version != version {
 			continue
 		}
 		var doc struct{ Service []json.RawMessage }
@@ -63,11 +64,19 @@ func (m *migration) edit(log []entry, private bool) (json.RawMessage, bool, erro
 		for i, raw := range doc.Service {
 			var s struct{ ID, Type, ServiceEndpoint string }
 			if json.Unmarshal(raw, &s) == nil && s.Type == "VTARest" {
-				if saved != nil || (s.ID != m.s.VtaDid+"#vta-rest" && s.ID != "#vta-rest") || s.ServiceEndpoint != m.url() {
+				if initiallyPrivate || saved != nil || (s.ID != m.s.VtaDid+"#vta-rest" && s.ID != "#vta-rest") || s.ServiceEndpoint != m.url() {
 					return nil, false, errors.New("ambiguous or unexpected original REST service")
 				}
 				saved, pos = raw, i
 			}
+		}
+		// A native private VTA has no prior REST service to restore. Pin
+		// the same Farm-derived entry for every retry and subsequent edit.
+		if initiallyPrivate {
+			saved, _ = json.Marshal(map[string]string{
+				"id": m.s.VtaDid + "#vta-rest", "type": "VTARest", "serviceEndpoint": m.url(),
+			})
+			pos = len(doc.Service)
 		}
 	}
 	if saved == nil {
@@ -89,6 +98,9 @@ func (m *migration) edit(log []entry, private bool) (json.RawMessage, bool, erro
 		if json.Unmarshal(raw, &s) != nil {
 			return nil, false, errors.New("unsupported service shape")
 		}
+		if s.Type != "VTARest" && strings.HasSuffix(s.ID, "#vta-rest") {
+			return nil, false, errors.New("REST service id collision")
+		}
 		switch s.Type {
 		case "VTARest":
 			if rest >= 0 || !sameJSON(raw, saved) {
@@ -103,10 +115,6 @@ func (m *migration) edit(log []entry, private bool) (json.RawMessage, bool, erro
 			}
 			if endpoint == m.s.MediatorDid {
 				mediated = true
-			}
-		default:
-			if strings.HasSuffix(s.ID, "#vta-rest") {
-				return nil, false, errors.New("REST service id collision")
 			}
 		}
 	}
@@ -171,6 +179,7 @@ func (m *migration) syncLog(ctx context.Context, local []byte) ([]entry, error) 
 		return nil, errors.New("local and published WebVH histories diverged")
 	}
 	if len(l) == n {
+		m.expectedHead = l[n-1].Version
 		return l, nil
 	}
 	expected, changed, err := m.edit(remote, true)
@@ -183,14 +192,28 @@ func (m *migration) syncLog(ctx context.Context, local []byte) ([]entry, error) 
 	if err := m.host.RegisterDid(ctx, m.path, string(local)); err != nil {
 		return nil, errors.New("DID host refused publication or response failed; retry to reconcile signed head")
 	}
-	err = wait.PollUntilContextTimeout(ctx, 2*time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
-		r, err := m.published(ctx)
-		return err == nil && r[len(r)-1].Version == l[n].Version, nil
+	m.expectedHead = l[n].Version
+	if !m.selfService {
+		if _, err := m.confirmHead(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return l, nil
+}
+
+// A CDN can keep the old log for five minutes. Self-service changes
+// wait for public visibility after restart, outside the PVC outage.
+func (m *migration) confirmHead(ctx context.Context) ([]entry, error) {
+	var log []entry
+	err := wait.PollUntilContextTimeout(ctx, 5*time.Second, 6*time.Minute, true, func(ctx context.Context) (bool, error) {
+		var err error
+		log, err = m.published(ctx)
+		return err == nil && log[len(log)-1].Version == m.expectedHead, nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("signed DID head not confirmed on host: %w", err)
 	}
-	return l, nil
+	return log, nil
 }
 
 func (m *migration) updateDID(ctx context.Context, pod string, private bool) error {

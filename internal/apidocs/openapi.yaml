@@ -942,7 +942,7 @@ components:
           example: "example.com"
         url:
           type: string
-          description: Public endpoint of an existing VTA-only session with a hostname. Absent for new VTA-only sessions.
+          description: Public HTTPS endpoint for VTA-only. Omitted while private, changing or unverified.
           example: "https://vta-myvta.example.com"
         urls:
           type: object
@@ -985,6 +985,19 @@ components:
           type: string
           format: date-time
 
+    PublicRESTAccess:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [disabled, enabling, enabled, disabling, enable_failed, disable_failed]
+          description: A failed change can leave a public route. Retry to reconcile the actual resources.
+        enable_after:
+          type: string
+          format: date-time
+          description: Earliest time to enable again after a successful disable.
+
     GetSetupSessionResponse:
       type: object
       description: |
@@ -1021,8 +1034,10 @@ components:
           example: "example.com"
         url:
           type: string
-          description: Public endpoint of an existing VTA-only session with a hostname. Absent for new VTA-only sessions.
+          description: Public HTTPS endpoint for VTA-only. Omitted while private, changing or unverified.
           example: "https://vta-myvta.example.com"
+        public_rest:
+          $ref: "#/components/schemas/PublicRESTAccess"
         vta_image:
           type: string
           description: Current VTA image (all modes) — the version shown by the self-service upgrade UI.
@@ -6875,7 +6890,7 @@ paths:
       summary: Delete setup session
       description: |
         Cancels the session goroutine and tears down its resources.
-        vta_only: K8s resources, the session's Vault seed, and any legacy Cloudflare record.
+        vta_only: K8s resources, the session's Vault seed, and any managed Cloudflare record.
         For external DID hosting, the owner removes the published DID log and
         any hosting ACL entry; the farm never calls that host's control API.
         full_stack: all four Cloudflare DNS records, all four components' K8s
@@ -6912,6 +6927,47 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+
+  /api/v1/setup/{id}/public-rest:
+    put:
+      summary: Enable or disable public REST access for a VTA-only agent
+      description: |
+        Requires Full Stack Access and ownership of a running, Farm-hosted
+        managed VTA-only agent. New agents start private. A change briefly
+        restarts the VTA and updates its signed DID history, listener and routes.
+        Poll the session's public_rest field until the operation finishes.
+        Disabling removes the current REST endpoint but preserves signed history.
+        Wait ten minutes after disabling before enabling again.
+      tags: [User]
+      security: [{ CookieAuthUser: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: Already in the requested state
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicRESTAccess" }
+        "202":
+          description: Change accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicRESTAccess" }
+        "400": { description: Missing or invalid enabled flag }
+        "401": { description: Authentication required }
+        "403": { description: Full Stack Access required }
+        "404": { description: No such agent owned by the caller }
+        "409": { description: Ineligible session, conflicting operation or cooldown }
+        "503": { description: Maintenance or missing cluster, hosting or DNS configuration }
 
   /api/v1/setup/{id}/components/{component}/restart:
     post:

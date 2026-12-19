@@ -237,6 +237,13 @@ func createUpgradeTasks(tx *gorm.DB, tasks []model.UpgradeTask) error {
 	if result.RowsAffected != int64(len(ids)) {
 		return errAclJobBusy
 	}
+	var busy int64
+	if err := tx.Model(&model.SetupSession{}).Where("id IN ? AND public_rest_state IN ('enabling','disabling')", ids).Count(&busy).Error; err != nil {
+		return err
+	}
+	if busy > 0 {
+		return errAclJobBusy
+	}
 	return tx.Create(&tasks).Error
 }
 

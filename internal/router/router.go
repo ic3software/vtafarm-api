@@ -128,6 +128,7 @@ func Setup(
 	}
 	if k8sClient != nil {
 		sh.StartAdditionalMobileWorker(workerCtx, cfg.OrchestratorResume)
+		sh.StartPublicRESTWorker(workerCtx, cfg.OrchestratorResume)
 	}
 
 	v1 := r.Group("/api/v1")
@@ -399,7 +400,8 @@ func Setup(
 		userAuth.GET("/setup", sh.List)
 		userAuth.POST("/setup", workflow("vta_create", false), sh.Create)
 		userAuth.POST("/setup/connection/inspect", middleware.RateLimit(20, time.Minute), sh.InspectConnection)
-		userAuth.GET("/setup/:id", sh.Get)
+		userAuth.GET("/setup/:id", middleware.NoStore(), sh.Get)
+		userAuth.PUT("/setup/:id/public-rest", workflow("public_rest", false), sh.SetPublicREST)
 		userAuth.GET("/setup/:id/metrics/meta", middleware.NoStore(), middleware.RateLimit(120, time.Minute), metricsH.Meta)
 		userAuth.GET("/setup/:id/metrics/range", middleware.NoStore(), middleware.RateLimit(120, time.Minute), metricsH.Range)
 		userAuth.GET("/setup/:id/metrics/live", middleware.NoStore(), metricsH.Live)

@@ -59,6 +59,11 @@ type SetupSession struct {
 	CFRecordID  string `                                json:"-"`
 	ErrorMsg    string `gorm:"not null;default:''"      json:"error_msg,omitempty"`
 
+	// The hostname records the last provisioned route. Keep an unfinished
+	// change separate: Kubernetes and DNS writes survive a database rollback.
+	PublicRESTState       string     `gorm:"column:public_rest_state" json:"-"`
+	PublicRESTEnableAfter *time.Time `gorm:"column:public_rest_enable_after" json:"-"`
+
 	// DomainID links to the domains row backing this session; NULL exactly
 	// when DomainType is managed (enforced by setup_sessions_domain_link_check).
 	// DomainType is denormalised from that row's kind so dispatch stays a
@@ -284,7 +289,11 @@ func (s *SetupSession) FailureStage() string {
 	return ""
 }
 
-// New VTA-only sessions have no assigned hostname. Legacy sessions retain theirs.
+func (s *SetupSession) PublicRESTBusy() bool {
+	return s.PublicRESTState == "enabling" || s.PublicRESTState == "disabling"
+}
+
+// New VTA-only sessions have no hostname until public REST is enabled.
 func (s *SetupSession) FQDN() string {
 	if s.Subdomain == "" || s.Domain == "" {
 		return ""

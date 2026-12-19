@@ -114,6 +114,10 @@ func (h *SetupHandler) acquireSessionMaintenance(sessionID uint) (func(), error)
 		release()
 		return nil, err
 	}
+	if session.PublicRESTBusy() {
+		release()
+		return nil, errAclJobBusy
+	}
 	if err = registryBusy(&session); err != nil {
 		release()
 		return nil, fmt.Errorf("%w: %s", errAclJobBusy, err)
