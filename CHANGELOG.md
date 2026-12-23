@@ -23,6 +23,11 @@
   have Full Stack Access. Use `--session-id` to target one of those sessions
   explicitly.
 
+### Fixed
+
+- The Docker build now uses Go 1.27.5. This fixes a `go mod download`
+  failure after the Kubernetes dependencies began requiring Go 1.27.
+
 ## [v0.25.0] - 2026-12-13
 
 ### Breaking

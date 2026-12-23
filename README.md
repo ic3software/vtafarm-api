@@ -28,7 +28,7 @@ The database being shared has consequences worth reading once:
 
 ### Prerequisites
 
-- Go 1.26+
+- Go 1.27+
 - [Air](https://github.com/air-verse/air) — `go install github.com/air-verse/air@latest`
 - `kubectl` with access to the dev cluster (context `rke2-vtafarm-dev`)
 
