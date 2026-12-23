@@ -13,7 +13,7 @@ require (
 	github.com/joho/godotenv v1.5.1
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
-	github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go v0.15.16
+	github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go v0.17.0
 	github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go/proof v0.3.4
 	github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go/specs v0.3.20
 	golang.org/x/net v0.65.0
