@@ -6932,8 +6932,9 @@ paths:
     put:
       summary: Enable or disable public REST access for a VTA-only agent
       description: |
-        Requires Full Stack Access and ownership of a running, Farm-hosted
-        managed VTA-only agent. New agents start private. A change briefly
+        Owners of running, Farm-hosted managed VTA-only agents can disable
+        public REST access. Enabling it requires Full Stack Access.
+        New agents start private. A change briefly
         restarts the VTA and updates its signed DID history, listener and routes.
         Poll the session's public_rest field until the operation finishes.
         Disabling removes the current REST endpoint but preserves signed history.
@@ -6964,7 +6965,7 @@ paths:
               schema: { $ref: "#/components/schemas/PublicRESTAccess" }
         "400": { description: Missing or invalid enabled flag }
         "401": { description: Authentication required }
-        "403": { description: Full Stack Access required }
+        "403": { description: Enabling public REST access requires Full Stack Access }
         "404": { description: No such agent owned by the caller }
         "409": { description: Ineligible session, conflicting operation or cooldown }
         "503": { description: Maintenance or missing cluster, hosting or DNS configuration }

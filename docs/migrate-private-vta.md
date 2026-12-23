@@ -65,6 +65,12 @@ go run ./main.go migrate-private-vta --session-id 24 --apply
    Verify an actual wallet round trip afterwards. A connection event alone
    cannot establish end-to-end delivery.
 
+Both `--list` and `--all` exclude Full Stack deployments and VTA-only
+sessions whose owners have Full Stack Access. The batch checks the owner's
+current grant again before processing each session. An explicit
+`--session-id` can still target a VTA-only session regardless of the owner's
+grant, including for rollback. It cannot target a Full Stack deployment.
+
 To process multiple eligible sessions, preview with `--all --dry-run` and
 use `--all --apply`. Processing is sequential and stops on the first error.
 Earlier completed sessions stay private.

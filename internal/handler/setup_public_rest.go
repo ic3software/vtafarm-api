@@ -52,8 +52,8 @@ func (h *SetupHandler) SetPublicREST(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not check Full Stack Access."})
 		return
 	}
-	if !user.FullstackAccess {
-		c.JSON(http.StatusForbidden, gin.H{"reason": "fullstack_access_required", "error": "Public REST access requires Full Stack Access."})
+	if *req.Enabled && !user.FullstackAccess {
+		c.JSON(http.StatusForbidden, gin.H{"reason": "fullstack_access_required", "error": "Enabling public REST access requires Full Stack Access."})
 		return
 	}
 	if !h.publicRESTEligible(s) {
@@ -79,7 +79,7 @@ func (h *SetupHandler) SetPublicREST(c *gin.Context) {
 		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("fullstack_access").First(&grant, s.UserID).Error; err != nil {
 			return err
 		}
-		if !grant.FullstackAccess {
+		if *req.Enabled && !grant.FullstackAccess {
 			return errFullstackAccessRequired
 		}
 		var current model.SetupSession
@@ -117,7 +117,7 @@ func (h *SetupHandler) SetPublicREST(c *gin.Context) {
 	})
 	switch {
 	case errors.Is(err, errFullstackAccessRequired):
-		c.JSON(http.StatusForbidden, gin.H{"reason": "fullstack_access_required", "error": "Public REST access requires Full Stack Access."})
+		c.JSON(http.StatusForbidden, gin.H{"reason": "fullstack_access_required", "error": "Enabling public REST access requires Full Stack Access."})
 	case errors.Is(err, errAclJobBusy):
 		c.JSON(http.StatusConflict, gin.H{"error": conflict})
 	case err != nil:

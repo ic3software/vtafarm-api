@@ -152,7 +152,8 @@ func TestTrustTaskClaimAndRedeemFlow(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &next); err != nil {
 		t.Fatal(err)
 	}
-	if next.Type != trusttasknextstepv0_1.TypeURI || next.Proof == nil || next.Proof.ProofPurpose != "assertionMethod" ||
+	nextProof, single := next.Proof.Single()
+	if next.Type != trusttasknextstepv0_1.TypeURI || !single || nextProof.ProofPurpose != "assertionMethod" ||
 		len(next.Payload.Expects) != 1 || next.Payload.Expects[0].TypeURI != provisionvtaredeemv0_1.TypeURI {
 		t.Fatalf("unexpected next step: %+v", next)
 	}

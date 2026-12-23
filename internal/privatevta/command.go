@@ -36,8 +36,8 @@ func parse(args []string) (options, error) {
 	var o options
 	f := flag.NewFlagSet("migrate-private-vta", flag.ContinueOnError)
 	f.UintVar(&o.id, "session-id", 0, "numeric VTA-only session ID")
-	f.BoolVar(&o.list, "list", false, "list running legacy VTA-only sessions")
-	f.BoolVar(&o.all, "all", false, "process all eligible legacy sessions sequentially")
+	f.BoolVar(&o.list, "list", false, "list public VTA-only sessions owned by users without Full Stack Access")
+	f.BoolVar(&o.all, "all", false, "process eligible VTA-only sessions owned by users without Full Stack Access")
 	f.BoolVar(&o.apply, "apply", false, "migrate in place (brief downtime)")
 	f.BoolVar(&o.rollback, "rollback", false, "restore one migrated session")
 	f.BoolVar(&o.dry, "dry-run", false, "preview without writes (default without --apply or --rollback)")
@@ -57,6 +57,13 @@ func parse(args []string) (options, error) {
 	return o, nil
 }
 
+func batchSessions(db *gorm.DB) *gorm.DB {
+	return db.Model(&model.SetupSession{}).
+		Joins("JOIN users AS owner ON owner.id = setup_sessions.user_id").
+		Where("owner.fullstack_access = FALSE").
+		Where("setup_sessions.mode = ? AND setup_sessions.status = ? AND setup_sessions.subdomain <> ''", model.ModeVtaOnly, "running")
+}
+
 func Run(ctx context.Context, cfg *config.Config, args []string) error {
 	o, err := parse(args)
 	if errors.Is(err, flag.ErrHelp) {
@@ -73,8 +80,9 @@ func Run(ctx context.Context, cfg *config.Config, args []string) error {
 	ids := []uint{o.id}
 	if o.list || o.all {
 		var sessions []model.SetupSession
-		if err = db.WithContext(ctx).Select("id", "connection_source", "domain_type", "provider_session_id", "load_test_run_id").
-			Where("mode = ? AND status = ? AND subdomain <> ''", model.ModeVtaOnly, "running").Order("id").Find(&sessions).Error; err != nil {
+		if err = batchSessions(db.WithContext(ctx)).
+			Select("setup_sessions.id", "connection_source", "domain_type", "provider_session_id", "load_test_run_id").
+			Order("setup_sessions.id").Find(&sessions).Error; err != nil {
 			return err
 		}
 		ids = nil
@@ -85,7 +93,7 @@ func Run(ctx context.Context, cfg *config.Config, args []string) error {
 			}
 			ids = append(ids, s.ID)
 			if o.list {
-				fmt.Printf("session %d: legacy VTA-only\n", s.ID)
+				fmt.Printf("session %d: VTA-only with public hostname\n", s.ID)
 			}
 		}
 		if o.list || len(ids) == 0 {
@@ -106,10 +114,19 @@ func Run(ctx context.Context, cfg *config.Config, args []string) error {
 		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			var s model.SetupSession
 			query := tx.Session(&gorm.Session{})
+			// A grant can change while earlier sessions migrate. Recheck it
+			// here so FOR UPDATE also locks the owner during a batch apply.
+			if o.all {
+				query = batchSessions(query)
+			}
 			if !preview {
 				query = query.Clauses(clause.Locking{Strength: "UPDATE", Options: "NOWAIT"})
 			}
 			if e := query.First(&s, id).Error; e != nil {
+				if o.all && errors.Is(e, gorm.ErrRecordNotFound) {
+					outcome = "Skipped (no longer eligible for batch migration)."
+					return nil
+				}
 				return e
 			}
 			if s.Mode != model.ModeVtaOnly || s.Status != "running" {
