@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	app "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	network "k8s.io/api/networking/v1"
@@ -25,6 +27,7 @@ import (
 	"github.com/ic3software/vtafarm-api/internal/config"
 	"github.com/ic3software/vtafarm-api/internal/k8s"
 	"github.com/ic3software/vtafarm-api/internal/model"
+	"github.com/ic3software/vtafarm-api/internal/testutil"
 )
 
 const originalDoc = `{"id":"did:webvh:scid:dids.example.org:alice-vta","service":[{"id":"#vta-rest","type":"VTARest","serviceEndpoint":"https://vta-alice.example.org"},{"id":"#didcomm","type":"DIDCommMessaging","serviceEndpoint":{"uri":"did:web:relay.example.org","accept":["didcomm/v2"]}},{"id":"#tsp","type":"TSPTransport","serviceEndpoint":"did:web:relay.example.org"}],"extra":9007199254740993}`
@@ -54,6 +57,49 @@ func TestOptions(t *testing.T) {
 		if _, err := parse(strings.Fields(args)); err != nil {
 			t.Errorf("%q: %v", args, err)
 		}
+	}
+}
+
+func TestBatchSessionsExcludeFullStacksAndFullStackOwners(t *testing.T) {
+	db := testutil.Postgres(t)
+	ordinary := testutil.SetupSession(t, db, model.ModeVtaOnly)
+	privileged := testutil.SetupSession(t, db, model.ModeVtaOnly)
+	stack := testutil.SetupSession(t, db, model.ModeFullStack)
+	private := testutil.SetupSession(t, db, model.ModeVtaOnly)
+	for _, s := range []*model.SetupSession{&ordinary, &privileged, &stack, &private} {
+		s.Status = "running"
+		s.Subdomain = "vta-" + s.VtaName
+		if s == &private {
+			s.Subdomain, s.Domain = "", ""
+		}
+		if err := db.Save(s).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant := func(id uint) {
+		t.Helper()
+		if err := db.Model(&model.User{}).Where("id = ?", id).Update("fullstack_access", true).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant(privileged.UserID)
+	var ids []uint
+	if err := batchSessions(db).Pluck("setup_sessions.id", &ids).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != ordinary.ID {
+		t.Fatalf("expected only ordinary VTA-only session %d, got %v", ordinary.ID, ids)
+	}
+	lookup := func() error {
+		return batchSessions(db).Clauses(clause.Locking{Strength: "UPDATE", Options: "NOWAIT"}).
+			First(&model.SetupSession{}, ordinary.ID).Error
+	}
+	if err := lookup(); err != nil {
+		t.Fatal(err)
+	}
+	grant(ordinary.UserID)
+	if err := lookup(); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("expected batch to skip newly granted owner, got %v", err)
 	}
 }
 

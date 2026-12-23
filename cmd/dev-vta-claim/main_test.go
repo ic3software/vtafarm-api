@@ -41,7 +41,7 @@ func TestSignedClaim(t *testing.T) {
 	if document.Issuer == nil || *document.Issuer != walletDID || document.Recipient == nil || *document.Recipient != farmDID {
 		t.Fatalf("claim parties do not match: %+v", document)
 	}
-	if document.Proof == nil || document.Proof.ProofPurpose != "authentication" {
+	if proof, single := document.Proof.Single(); !single || proof.ProofPurpose != "authentication" {
 		t.Fatalf("claim proof is missing or invalid: %+v", document.Proof)
 	}
 }

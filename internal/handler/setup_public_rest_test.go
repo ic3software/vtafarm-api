@@ -38,7 +38,8 @@ func TestPublicRESTAccess(t *testing.T) {
 	started := make(chan struct{})
 	finish := make(chan struct{})
 	h.publicRESTChange = func(ctx context.Context, current model.SetupSession, enable bool) (map[string]any, error) {
-		if calls.Add(1) == 1 {
+		switch calls.Add(1) {
+		case 1:
 			close(started)
 			select {
 			case <-finish:
@@ -46,6 +47,8 @@ func TestPublicRESTAccess(t *testing.T) {
 				return nil, ctx.Err()
 			}
 			return nil, errors.New("simulated stale DID")
+		case 5:
+			return nil, errors.New("simulated DNS failure")
 		}
 		if enable {
 			return map[string]any{"domain": "example.org", "subdomain": "vta-alice", "cf_record_id": "record"}, nil
@@ -82,9 +85,10 @@ func TestPublicRESTAccess(t *testing.T) {
 	const on = `{"enabled":true}`
 	const off = `{"enabled":false}`
 	request(on, 403)
-	request(off, 403)
+	request(off, 200)
 	uid++
 	request(on, 404)
+	request(off, 404)
 	uid = s.UserID
 	if err := db.Model(&model.User{}).Where("id = ?", uid).Update("fullstack_access", true).Error; err != nil {
 		t.Fatal(err)
@@ -137,11 +141,26 @@ func TestPublicRESTAccess(t *testing.T) {
 	if err := db.Model(&model.User{}).Where("id = ?", uid).Update("fullstack_access", false).Error; err != nil {
 		t.Fatal(err)
 	}
-	request(off, 403)
-	if err := db.Model(&model.User{}).Where("id = ?", uid).Update("fullstack_access", true).Error; err != nil {
+	// An owner who lost Full Stack Access can still close an existing route.
+	request(on, 403)
+	uid++
+	request(off, 404)
+	uid = s.UserID
+	request(off, 202)
+	await("disable_failed")
+	request(on, 403)
+	request(off, 202)
+	current = await("disabled")
+	if current.PublicURL() != "" || current.CFRecordID != "" || calls.Load() != 6 {
+		t.Fatal("owner could not disable public REST after losing Full Stack Access")
+	}
+	request(on, 403)
+	request(off, 200)
+	if err := db.Model(&s).Update("connection_source", model.ConnectionExternal).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Model(&s).Update("connection_source", model.ConnectionExternal).Error; err != nil {
+	request(off, 409)
+	if err := db.Model(&model.User{}).Where("id = ?", uid).Update("fullstack_access", true).Error; err != nil {
 		t.Fatal(err)
 	}
 	request(on, 409)

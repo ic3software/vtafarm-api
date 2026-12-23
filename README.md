@@ -237,16 +237,17 @@ make migrate-down                        # roll back one step
 
 ## Public REST access for VTA-only agents
 
-New agents start private. Owners with Full Stack Access can change **Settings →
-Public REST Access** on a running Farm-hosted agent. This requires Cloudflare,
-Kubernetes and Farm DID hosting. External publishers manage their own DID logs
-and cannot use this switch.
+New agents start private. Owners of running, Farm-hosted VTA-only agents can
+disable an existing endpoint under **Settings → Public REST Access**, even if
+they no longer have Full Stack Access. Enabling or re-enabling an endpoint
+requires Full Stack Access. The switch requires Cloudflare, Kubernetes and Farm
+DID hosting. External publishers manage their own DID logs and cannot use it.
 
 The worker briefly stops the VTA for an exclusive edit. Each signed change
 rotates the WebVH update key. Disabling removes the public route, but the URL
 remains in signed history. Verify wallet messaging through the mediator before
-disabling. REST-only integrations will lose access. After disabling, the Farm
-waits ten minutes before allowing enablement again.
+disabling. REST-only integrations will lose access. Owners with Full Stack
+Access can enable the endpoint again ten minutes after disabling it.
 
 Poll `GET /api/v1/setup/{id}` after `PUT /api/v1/setup/{id}/public-rest`.
 An interrupted change resumes when `ORCHESTRATOR_RESUME` is on. If a change
