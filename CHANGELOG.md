@@ -1,5 +1,28 @@
 # Changelog
 
+## [v0.25.1] - 2026-12-23
+
+### Added
+
+- `PUT /api/v1/setup/{id}/public-rest` lets owners of running, Farm-hosted
+  VTA-only agents disable public REST access even without Full Stack Access.
+  Enabling it requires Full Stack Access. New agents still start private.
+- Changes briefly restart the agent. Disabling access removes the public
+  route but leaves the URL in the signed DID history. Owners must wait ten
+  minutes before enabling access again.
+- Poll `public_rest` in `GET /api/v1/setup/{id}` to track progress. Session
+  lists and details omit `url` during a change and after a failed attempt.
+  If the change fails, the endpoint may still be public. Retry the change
+  and check the session again.
+- Migration 000058 stores the change status and the earliest time owners
+  can re-enable access.
+
+### Changed
+
+- `migrate-private-vta --list` and `--all` now skip sessions whose owners
+  have Full Stack Access. Use `--session-id` to target one of those sessions
+  explicitly.
+
 ## [v0.25.0] - 2026-12-13
 
 ### Breaking
