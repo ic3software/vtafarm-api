@@ -247,6 +247,10 @@ func (m *Manager) durableOperations(ctx context.Context) ([]ActiveOperation, err
 		FROM upgrade_batches b
 		WHERE b.status = 'running'
 		UNION ALL
+		SELECT 'public_rest', vta_name, updated_at
+		FROM setup_sessions
+		WHERE public_rest_state IN ('enabling', 'disabling')
+		UNION ALL
 		SELECT 'trust_registry', vta_name, updated_at
 		FROM setup_sessions
 		WHERE trust_registry_state = 'enabling'

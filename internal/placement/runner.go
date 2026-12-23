@@ -404,8 +404,11 @@ func (r *Runner) chooseTarget(ctx context.Context, task *model.PlacementTask, pl
 
 func (r *Runner) acquireLockAndReservation(tx *gorm.DB, task *model.PlacementTask, target string, now time.Time) error {
 	var session model.SetupSession
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "status").First(&session, task.SessionID).Error; err != nil {
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "status", "public_rest_state").First(&session, task.SessionID).Error; err != nil {
 		return err
+	}
+	if session.PublicRESTBusy() {
+		return errors.New("session is changing public REST access")
 	}
 	if session.Status == "deleting" || session.Status == "failed" {
 		return fmt.Errorf("session is %s", session.Status)

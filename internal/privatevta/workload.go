@@ -90,7 +90,7 @@ func (m *migration) verifyRunning(ctx context.Context, private bool) error {
 	if _, err = m.exec(ctx, pod, []string{"sh", "-ec", `for path in livez readyz; do curl --noproxy '*' -fsS --max-time 3 -o /dev/null "http://127.0.0.1:8100/$path"; done`}, nil); err != nil {
 		return errors.New("local /livez or /readyz failed")
 	}
-	if !private {
+	if !private && !m.selfService {
 		return nil
 	}
 	return m.checkMediator(ctx, pod)
