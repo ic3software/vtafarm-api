@@ -1471,6 +1471,41 @@ paths:
         "404":
           description: Monitoring is disabled because MONITOR_TOKEN is not configured
 
+  /api/v1/monitor/storage:
+    get:
+      summary: "(monitor bearer) Longhorn volume health"
+      description: |
+        Returns volume counts without tenant or volume identifiers. A faulted volume
+        alarms immediately. A degraded volume alarms after 5 minutes according to
+        Longhorn's lastDegradedAt, or immediately if that time is missing, invalid or
+        in the future. Detached volumes with unknown robustness are expected.
+        Use the Authorization Bearer header. Query tokens are not accepted.
+      tags: [System]
+      security:
+        - MonitorBearerAuth: []
+      responses:
+        "200":
+          description: No volume requires attention. A recent degradation may still be rebuilding.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  volumes: { type: integer, example: 12 }
+                  healthy: { type: integer, example: 10 }
+                  detached: { type: integer, example: 1 }
+                  degraded: { type: integer, example: 1 }
+                  degraded_alarm: { type: integer, example: 0, description: Subset of degraded volumes that trigger an alarm }
+                  faulted: { type: integer, example: 0 }
+                  unknown: { type: integer, example: 0 }
+        "503":
+          description: A volume requires attention, its health is unknown outside normal detachment, or the inventory is empty or unreadable
+        "401":
+          description: Missing or wrong Bearer token
+        "404":
+          description: Monitoring is disabled because MONITOR_TOKEN is not configured
+
   /api/v1/monitor/capacity:
     get:
       summary: "(monitor bearer) Node CPU/memory/storage usage vs alarm thresholds"

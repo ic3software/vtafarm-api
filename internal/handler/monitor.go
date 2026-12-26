@@ -50,13 +50,22 @@ func NewMonitorHandler(db *gorm.DB, k8sClient *k8s.Client, cfg MonitorConfig) *M
 // No MONITOR_TOKEN configured → 404, indistinguishable from the routes not
 // existing.
 func (h *MonitorHandler) TokenRequired(c *gin.Context) {
+	h.requireToken(c, true)
+}
+
+// BearerRequired keeps new monitors out of the legacy query-token migration.
+func (h *MonitorHandler) BearerRequired(c *gin.Context) {
+	h.requireToken(c, false)
+}
+
+func (h *MonitorHandler) requireToken(c *gin.Context, allowLegacyQuery bool) {
 	if h.cfg.Token == "" {
 		c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "not found"})
 		return
 	}
 	authorization := c.GetHeader("Authorization")
 	token, ok := monitorBearerToken(authorization)
-	if authorization == "" {
+	if allowLegacyQuery && authorization == "" {
 		// Undocumented cutover bridge: existing pollers still send the exposed
 		// query token. Remove this fallback immediately after they move to Bearer.
 		token, ok = c.GetQuery("token")
@@ -141,6 +150,28 @@ func (h *MonitorHandler) Workloads(c *gin.Context) {
 		alerts = []k8s.PodAlert{}
 	}
 	respondMonitor(c, len(alerts) > 0, gin.H{"pods": alerts})
+}
+
+// Storage checks Longhorn replica health independently of disk usage and pod readiness.
+func (h *MonitorHandler) Storage(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if h.k8s == nil {
+		respondMonitor(c, true, gin.H{"error": "kubernetes client unavailable"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	defer cancel()
+	health, err := h.k8s.StorageHealth(ctx)
+	if err != nil {
+		log.Printf("monitor: Longhorn volume health: %v", err)
+		respondMonitor(c, true, gin.H{"error": "Longhorn volume health unavailable"})
+		return
+	}
+	respondMonitor(c, health.Faulted > 0 || health.DegradedAlarm > 0 || health.Unknown > 0, gin.H{
+		"volumes": health.Volumes, "healthy": health.Healthy, "detached": health.Detached,
+		"faulted": health.Faulted, "degraded": health.Degraded,
+		"degraded_alarm": health.DegradedAlarm, "unknown": health.Unknown,
+	})
 }
 
 // CapacityIssue is one threshold breach reported by GET /api/v1/monitor/capacity.
