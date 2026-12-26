@@ -257,7 +257,17 @@ Keep the existing diagnostic functions, but make their audience explicit:
 GET /api/v1/monitor/health
 GET /api/v1/monitor/workloads
 GET /api/v1/monitor/capacity
+GET /api/v1/monitor/storage
 ```
+
+After deploying the API, add one private HTTP monitor per environment for
+`GET /api/v1/monitor/storage`. Check every minute and expect HTTP 200. Use the
+environment's Bearer header and keep the monitor off the public status page.
+The endpoint reads Longhorn volume status directly. It returns HTTP 503 for any
+faulted volume, a degradation lasting at least five minutes, an unusable degradation
+timestamp, unexpected unknown health or an empty or unreadable inventory.
+Detached volumes with unknown robustness are normal. The response contains aggregate
+counts only. Inspect the Longhorn volume list to identify an affected claim.
 
 Authenticate them with:
 
@@ -303,8 +313,8 @@ boundary:
 | Group | Monitors | Audience |
 | --- | --- | --- |
 | `VTA Farm` | the two production public status monitors | Customers and operators |
-| `VTI DevOps` | production dependencies, workloads, capacity, Rancher | Internal production on-call |
-| `VTI Staging` | staging dependencies, workloads, capacity, and staging surfaces | Internal development team |
+| `VTI DevOps` | production dependencies, workloads, capacity, storage, Rancher | Internal production on-call |
+| `VTI Staging` | staging dependencies, workloads, capacity, storage, and staging surfaces | Internal development team |
 
 Recommended monitor names and targets:
 
@@ -315,10 +325,12 @@ Recommended monitor names and targets:
 | `Prod Dependencies` | `/api/v1/monitor/health` + Bearer | No | internal production |
 | `Prod Workloads` | `/api/v1/monitor/workloads` + Bearer | No | internal production |
 | `Prod Capacity` | `/api/v1/monitor/capacity` + Bearer | No | internal production |
+| `Prod Storage` | `/api/v1/monitor/storage` + Bearer | No | internal production |
 | `VTA Farm Rancher` | existing target | No | internal production |
 | `Staging Dependencies` | staging `/monitor/health` + Bearer | No | internal staging |
 | `Staging Workloads` | staging `/monitor/workloads` + Bearer | No | internal staging |
 | `Staging Capacity` | staging `/monitor/capacity` + Bearer | No | internal staging |
+| `Staging Storage` | staging `/api/v1/monitor/storage` + Bearer | No | internal staging |
 
 Add tags such as `audience:public`, `audience:internal`, `env:prod`, and
 `env:staging` for filtering and audits. Tags are helpful metadata, but the
@@ -352,7 +364,8 @@ Start with:
 | Public customer signal | 1 minute | 2 consecutive failures | 15 seconds | production on-call |
 | Prod dependencies/workloads | 1 minute | 2 consecutive failures | 15 seconds | internal production |
 | Prod capacity | 5 minutes | 2 consecutive failures | 15 seconds | internal production |
-| Staging | 5 minutes | 2 consecutive failures | 15 seconds | internal staging |
+| Storage (both environments) | 1 minute | first confirmed failure | 15 seconds | respective internal team |
+| Other staging monitors | 5 minutes | 2 consecutive failures | 15 seconds | internal staging |
 
 Use at least North America and Europe for customer-facing checks if the plan
 supports multiple regions. Enable recovery notifications. Put planned rollout

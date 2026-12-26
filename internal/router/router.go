@@ -164,6 +164,7 @@ func Setup(
 		VaultAddr:       cfg.Vault.Addr,
 		VaultSkipVerify: cfg.Vault.SkipVerify,
 	})
+	v1.GET("/monitor/storage", mh.BearerRequired, mh.Storage)
 	monitor := v1.Group("/monitor", mh.TokenRequired)
 	{
 		monitor.GET("/health", mh.Health)
