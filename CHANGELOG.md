@@ -1,5 +1,28 @@
 # Changelog
 
+## [v0.25.2] - 2026-12-28
+
+### Breaking
+
+- The chart now creates a CronJob, ServiceAccount, Role and RoleBinding
+  in `longhorn-system` by default. Upgrades need permission to create those
+  resources. Set `backupCleanup.enabled=false` to skip them.
+
+### Added
+
+- `GET /api/v1/monitor/storage` reports Longhorn volume health for
+  UptimeRobot. Send `MONITOR_TOKEN` as a bearer token. The endpoint returns
+  HTTP 503 for faulted volumes, degradation lasting at least five minutes
+  or unavailable health data.
+- The backup cleanup job checks for orphaned tenant backups daily at
+  04:00 UTC. It only reports proposed changes unless you set
+  `backupCleanup.dryRun=false`. The default retention period is 30 days
+  from marking an orphan, with a limit of 10 deletions per run.
+
+### Changed
+
+- Updated the Trust Tasks Go SDK, its specs and the Gin CORS middleware.
+
 ## [v0.25.1] - 2026-12-23
 
 ### Added
