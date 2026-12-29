@@ -350,9 +350,48 @@ func TestFailedPublishAndHealthKeepRoutesAndResume(t *testing.T) {
 	}
 }
 
+func TestLegacyRESTRootSlash(t *testing.T) {
+	m, r := fixture(t)
+	m.selfService = true
+	r.remote = strings.Replace(r.remote, m.url(), m.url()+"/", 1)
+	r.local = r.remote
+	if _, err := m.run(t.Context(), true, false); err != nil {
+		t.Fatal(err)
+	}
+	m.s.Domain, m.s.Subdomain, m.s.CFRecordID = "", "", ""
+	if _, err := m.run(t.Context(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	log, err := entries([]byte(r.remote))
+	if err != nil || len(log) != 3 || bytes.Contains(log[1].State, []byte("VTARest")) || !sameJSON(log[0].State, log[2].State) {
+		t.Fatal("expected removal and exact restoration of the original REST service")
+	}
+}
+
+func TestRESTEndpointAfterCheckpoint(t *testing.T) {
+	m, r := fixture(t)
+	m.original = "1-a"
+	log, _ := entries([]byte(r.remote))
+	for _, suffix := range []string{"/", "//", "/api", "/?x=1", "/#fragment", ".other/", `/","extra":"changed`} {
+		head := strings.Replace(originalDoc, m.url(), m.url()+suffix, 1)
+		_, changed, err := m.edit(append(log, entry{Version: "2-b", State: json.RawMessage(head)}), true)
+		if suffix == "/" {
+			if err != nil || !changed {
+				t.Fatalf("root slash: %v", err)
+			}
+		} else if err == nil {
+			t.Errorf("accepted changed service with suffix %q", suffix)
+		}
+	}
+}
+
 func TestRejectMismatches(t *testing.T) {
 	for _, change := range []func(*migration, *rig){
 		func(m *migration, r *rig) { r.id = "other" },
+		func(m *migration, r *rig) {
+			r.remote = strings.Replace(r.remote, m.url(), m.url()+"//", 1)
+			r.local = r.remote
+		},
 		func(m *migration, r *rig) { m.s.MediatorDid = "did:web:wrong" },
 		func(m *migration, r *rig) { r.local = strings.ReplaceAll(r.local, "1-a", "1-b") },
 		func(m *migration, r *rig) { r.local += `{"versionId":"2-a","state":{"id":"unrelated"}}` },
@@ -477,7 +516,7 @@ func TestNativePrivateRESTCycle(t *testing.T) {
 		if private && !sameJSON(head, doc) {
 			t.Fatal("changed non-REST services")
 		}
-		if !private && (!bytes.Contains(head, []byte(m.url())) || bytes.Count(head, []byte("VTARest")) != 1) {
+		if !private && (!bytes.Contains(head, []byte(`"serviceEndpoint":"`+m.url()+`"`)) || bytes.Count(head, []byte("VTARest")) != 1) {
 			t.Fatal("incorrect public service")
 		}
 	}
