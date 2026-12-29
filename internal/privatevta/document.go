@@ -64,7 +64,7 @@ func (m *migration) edit(log []entry, private bool) (json.RawMessage, bool, erro
 		for i, raw := range doc.Service {
 			var s struct{ ID, Type, ServiceEndpoint string }
 			if json.Unmarshal(raw, &s) == nil && s.Type == "VTARest" {
-				if initiallyPrivate || saved != nil || (s.ID != m.s.VtaDid+"#vta-rest" && s.ID != "#vta-rest") || s.ServiceEndpoint != m.url() {
+				if initiallyPrivate || saved != nil || (s.ID != m.s.VtaDid+"#vta-rest" && s.ID != "#vta-rest") || strings.TrimSuffix(s.ServiceEndpoint, "/") != m.url() {
 					return nil, false, errors.New("ambiguous or unexpected original REST service")
 				}
 				saved, pos = raw, i
@@ -103,7 +103,7 @@ func (m *migration) edit(log []entry, private bool) (json.RawMessage, bool, erro
 		}
 		switch s.Type {
 		case "VTARest":
-			if rest >= 0 || !sameJSON(raw, saved) {
+			if rest >= 0 || !m.sameRESTService(raw, saved) {
 				return nil, false, errors.New("REST service changed since migration")
 			}
 			rest = i
@@ -142,6 +142,22 @@ func (m *migration) edit(log []entry, private bool) (json.RawMessage, bool, erro
 	doc["service"], _ = json.Marshal(services)
 	updated, err := json.Marshal(doc)
 	return updated, true, err
+}
+
+// A later DID publication can add or drop the root slash. Compare copies
+// so rollback still restores the exact service from the signed checkpoint.
+func (m *migration) sameRESTService(current, saved json.RawMessage) bool {
+	var a, b map[string]json.RawMessage
+	if json.Unmarshal(current, &a) != nil || json.Unmarshal(saved, &b) != nil {
+		return false
+	}
+	var endpoint string
+	if json.Unmarshal(a["serviceEndpoint"], &endpoint) != nil || strings.TrimSuffix(endpoint, "/") != m.url() {
+		return false
+	}
+	a["serviceEndpoint"] = b["serviceEndpoint"]
+	normalized, err := json.Marshal(a)
+	return err == nil && sameJSON(normalized, saved)
 }
 
 func sameJSON(a, b []byte) bool {
