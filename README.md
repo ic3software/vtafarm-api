@@ -98,6 +98,18 @@ The database being shared has consequences worth reading once:
    in-cluster placement Deployment is already enabled with different
    configuration; both instances participate in the same leader election.
 
+   The workspace also starts the backup worker against `rke2-vtafarm-dev`.
+   It defaults to a dry run at startup and daily at 04:00 UTC. Copy the
+   `LONGHORN_BACKUP_CLEANUP_*` settings from `.env.example` to `.env` and
+   restart the worker after edits. To run it separately, use
+   `make dev-backup-cleanup`. The workspace log is `.dev/logs/backup-cleanup.log`.
+
+   **Setting `LONGHORN_BACKUP_CLEANUP_DRY_RUN=false` allows permanent deletion**
+   using your local credentials. The grace period starts at the first writable
+   observation of a missing volume. Only one developer should enable writes
+   on the shared cluster. Disabling or suspending cleanup skips the startup
+   scan and scheduled runs.
+
 5. (Optional) Generate a DID hosting keypair (required only if DID hosting is enabled):
 
    ```bash

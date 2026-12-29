@@ -1,0 +1,97 @@
+{{- $cfg := .Values.backupCleanup -}}
+{{- if $cfg.enabled }}
+{{- if not (kindIs "bool" $cfg.dryRun) }}{{ fail "backupCleanup.dryRun must be a boolean" }}{{ end }}
+{{- $name := "longhorn-backup-cleanup" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: longhorn-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: longhorn-system
+rules:
+  - apiGroups: ["longhorn.io"]
+    resources: ["volumes", "backupvolumes"]
+    verbs: ["list"]
+  - apiGroups: ["longhorn.io"]
+    resources: ["backuptargets"]
+    resourceNames: ["default"]
+    verbs: ["get"]
+  {{- if not $cfg.dryRun }}
+  - apiGroups: ["longhorn.io"]
+    resources: ["backupvolumes"]
+    verbs: ["get", "patch", "delete"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: longhorn-system
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: longhorn-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  namespace: longhorn-system
+spec:
+  schedule: {{ $cfg.schedule | quote }}
+  timeZone: Etc/UTC
+  suspend: {{ $cfg.suspend }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # Retrying after a partial run could exceed the per-run deletion limit.
+      backoffLimit: 0
+      activeDeadlineSeconds: 1800
+      template:
+        spec:
+          serviceAccountName: {{ $name }}
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: cleanup
+              image: {{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
+              command: ["/app/backup-cleanup"]
+              env:
+                - name: DRY_RUN
+                  value: {{ $cfg.dryRun | quote }}
+                - name: RETENTION_DAYS
+                  value: {{ $cfg.retentionDays | quote }}
+                - name: MAX_DELETIONS
+                  value: {{ $cfg.maxDeletions | quote }}
+                - name: TENANT_PREFIX
+                  value: {{ .Values.k8s.namespacePrefix | quote }}
+                - name: BACKUP_JOB
+                  value: {{ $cfg.backupJob | quote }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 64Mi
+                limits:
+                  memory: 256Mi
+{{- end }}
