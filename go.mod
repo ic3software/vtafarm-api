@@ -14,7 +14,7 @@ require (
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
-	github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go v0.17.0
+	github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go v0.18.1
 	github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go/proof v0.3.5
 	github.com/trustoverip/dtgwg-trust-tasks-tf/trust-tasks-go/specs v0.4.4
 	golang.org/x/net v0.65.0
