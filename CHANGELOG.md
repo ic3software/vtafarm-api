@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.25.3] - 2026-12-29
+
+### Fixed
+
+- Toggling public REST access and running `migrate-private-vta` now work
+  whether or not the VTA REST root URL in the DID document ends with a
+  single slash. Rollback preserves the original URL.
+
 ## [v0.25.2] - 2026-12-28
 
 ### Breaking
