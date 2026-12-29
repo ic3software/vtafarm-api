@@ -50,6 +50,15 @@ postgresql:
 k8s:
   namespacePrefix: vtafarm-user
 
+backupCleanup:
+  enabled: true
+  schedule: "0 4 * * *"
+  retentionDays: 30
+  dryRun: true
+  suspend: false
+  maxDeletions: 10
+  backupJob: longhorn-daily-backup
+
 vault:
   addr: "https://vault.vault.svc:8200"
   # vtaAddr: address baked into VTA pod configs. Defaults to addr (in-cluster the

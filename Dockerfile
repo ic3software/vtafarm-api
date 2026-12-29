@@ -9,6 +9,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /app/bin/api    ./main.go && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /app/bin/enroll ./cmd/enroll && \
+    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /app/bin/backup-cleanup ./cmd/backup-cleanup && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /app/bin/placement-worker ./cmd/placement-worker
 
 # ── Stage 2: runtime ──────────────────────────────────────────────────────────
@@ -19,6 +20,7 @@ WORKDIR /app
 COPY --from=builder /app/bin/api    .
 COPY --from=builder /app/bin/enroll .
 COPY --from=builder /app/bin/placement-worker .
+COPY --from=builder /app/bin/backup-cleanup .
 COPY --from=builder /app/migrations ./migrations
 
 EXPOSE 8080

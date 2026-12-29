@@ -29,7 +29,7 @@ LOGGING_SERVICE ?= loki-gateway
 DEV_API_BASE ?= http://localhost:8080
 DEV_WALLET_SEED_FILE ?= .dev/keyring-wallet.seed
 
-.PHONY: build test check-pg-image gen-keypair gen-farm-key dev-claim dev-keyring-sign-in tidy dev dev-placement \
+.PHONY: build test check-pg-image gen-keypair gen-farm-key dev-claim dev-keyring-sign-in tidy dev dev-placement dev-backup-cleanup \
         migrate migrate-down migrate-new enroll enroll-prod \
         deploy-db forward-db forward-vault forward-metrics forward-logging \
         image-build image-push \
@@ -114,6 +114,9 @@ dev-placement:
 	  exit 1; \
 	fi
 	go run ./cmd/placement-worker
+
+dev-backup-cleanup:
+	go run ./cmd/backup-cleanup -dev
 
 # ─── Migrations (run locally against DB_HOST=localhost) ───────────────────────
 # Usage: make migrate-new NAME=create_users
