@@ -18,6 +18,7 @@ Alertmanager is responsible for evaluation delivery, grouping, inhibition, and r
 | --- | --- | --- | --- | --- |
 | `VTAFarmCPUUsageHigh` | warning | CPU usage is at least 75% but below 90% of its limit | 10 minutes | Sustained load; approaching throttling |
 | `VTAFarmCPUUsageCritical` | critical | CPU usage is at least 90% of its limit | 5 minutes | CPU throttling is likely |
+| `VTAFarmCPUThrottled` | warning | More than 1% of CPU scheduling periods were throttled over the last 24 hours | 1 hour | Short bursts of work can stall even at low average CPU usage |
 | `VTAFarmMemoryUsageHigh` | warning | working-set memory is at least 75% but below 90% of its limit | 10 minutes | Reduced memory headroom |
 | `VTAFarmMemoryUsageCritical` | critical | working-set memory is at least 90% of its limit | 5 minutes | OOMKill risk |
 | `VTAFarmStorageUsageHigh` | warning | more than 50% and at most 80% of usable storage is used | 15 minutes | Storage increase should be planned |
@@ -25,7 +26,9 @@ Alertmanager is responsible for evaluation delivery, grouping, inhibition, and r
 | `VTAFarmMemoryOOMKilled` | critical | a container restarted in the last 5 minutes and its last termination reason is `OOMKilled` | immediate | Component restarted after reaching its memory limit |
 | `VTAFarmComponentCrashLooping` | critical | a container remains in `CrashLoopBackOff` | 3 minutes | Component cannot start reliably |
 
-CPU and memory percentages use the Kubernetes container limits applied to the workload. Storage uses the same calculation as the portal: used bytes divided by the sum of used and available bytes. Both filesystem readings are required and their sum must be positive.
+CPU and memory usage percentages use the Kubernetes container limits applied to the workload. For `cpu_throttled` incidents, `usage_percent` is the percentage of scheduling periods in which the CPU limit delayed work. The rule divides the increase in throttled periods by the increase in total periods across the pod's containers over 24 hours. The one-hour pending period helps filter out startup bursts.
+
+Storage uses the same calculation as the portal: used bytes divided by the sum of used and available bytes. Both filesystem readings are required and their sum must be positive.
 
 The table lists the normal-operation defaults. Stack 06 may override the CPU recording window, CPU and memory pending periods, and Alertmanager tenant grouping per cluster. Development uses a 1-minute CPU window, 1-minute warning and critical pending periods, a 10-second initial group wait, and a 30-second group interval for end-to-end testing. Staging and production retain the alert defaults above, use a 30-second initial group wait, and deliver subsequent firing or resolved state changes on a 1-minute group interval.
 
@@ -126,7 +129,7 @@ Keep stack 06 `alertmanager_webhook_enabled` false until the API migration and r
 
 After deployment:
 
-1. Confirm the Prometheus rules page shows all nine `VTAFarm*` rules without an evaluation error.
+1. Confirm the Prometheus rules page shows all nine rules in `vtafarm.tenant-alerts`, including `VTAFarmCPUThrottled`, without an evaluation error.
 2. Confirm Alertmanager status shows the `vtafarm-api` receiver and the tenant route.
 3. Send a valid controlled alert or temporarily load a test workload past a threshold.
 4. Confirm one incident is created, repeated deliveries do not duplicate it, and a resolved notification closes it.
