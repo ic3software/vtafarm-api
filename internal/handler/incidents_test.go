@@ -16,6 +16,54 @@ import (
 	"github.com/ic3software/vtafarm-api/internal/testutil"
 )
 
+func TestCPUThrottledIncidentLifecycle(t *testing.T) {
+	db := testutil.Postgres(t)
+	session := testutil.SetupSession(t, db, model.ModeFullStack)
+	if err := db.Model(&session).Update("status", "running").Error; err != nil {
+		t.Fatal(err)
+	}
+	h := &SetupHandler{db: db}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/webhook", nil)
+	alert := alertmanagerAlert{
+		Status: "firing", StartsAt: time.Now().UTC().Truncate(time.Second), Fingerprint: "cpu-throttled",
+		Labels: map[string]string{
+			"alertname": "VTAFarmCPUThrottled", "audience": "tenant", "label_app": "fs-mediator",
+			"label_session_id": fmt.Sprint(session.ID), "resource": "cpu", "severity": "warning",
+		},
+		Annotations: map[string]string{"summary": "CPU throttling (last 24h)", "usage_percent": "1.4"},
+	}
+	for range 2 {
+		if ok, err := h.recordTenantAlert(c, alert); !ok || err != nil {
+			t.Fatalf("record firing = %v, %v", ok, err)
+		}
+	}
+	var incidents []model.Incident
+	if err := db.Find(&incidents).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(incidents) != 1 {
+		t.Fatalf("got %d incidents, want 1", len(incidents))
+	}
+	got := incidents[0]
+	if got.IncidentType != "cpu_throttled" || got.Component != "mediator" || got.Resource != "cpu" ||
+		got.Severity != "warning" || got.Suppressed || got.Status != model.IncidentFiring ||
+		got.UsagePercent == nil || *got.UsagePercent != 1.4 {
+		t.Fatalf("CPU throttling incident = %+v", got)
+	}
+	alert.Status = "resolved"
+	alert.EndsAt = alert.StartsAt.Add(time.Hour)
+	if ok, err := h.recordTenantAlert(c, alert); !ok || err != nil {
+		t.Fatalf("record resolution = %v, %v", ok, err)
+	}
+	if err := db.First(&got, got.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != model.IncidentResolved || got.ResolvedAt == nil || !got.ResolvedAt.Equal(alert.EndsAt) {
+		t.Fatalf("resolved CPU throttling incident = %+v", got)
+	}
+}
+
 func TestStorageIncidentRetainsFirstReadingsOnResolution(t *testing.T) {
 	db := testutil.Postgres(t)
 	session := testutil.SetupSession(t, db, model.ModeVtaOnly)

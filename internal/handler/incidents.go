@@ -24,6 +24,7 @@ const incidentLogPadding = 5 * time.Minute
 var tenantAlertTypes = map[string]string{
 	"VTAFarmCPUUsageHigh":          "cpu_usage_high",
 	"VTAFarmCPUUsageCritical":      "cpu_usage_critical",
+	"VTAFarmCPUThrottled":          "cpu_throttled",
 	"VTAFarmMemoryUsageHigh":       "memory_usage_high",
 	"VTAFarmMemoryUsageCritical":   "memory_usage_critical",
 	"VTAFarmStorageUsageHigh":      "storage_usage_high",
