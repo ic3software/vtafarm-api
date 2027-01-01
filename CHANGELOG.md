@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.25.5] - 2027-01-01
+
+### Breaking
+
+- Backup cleanup no longer limits deletions per run.
+
 ## [v0.25.4] - 2027-01-01
 
 ### Added
