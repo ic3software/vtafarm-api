@@ -1,5 +1,16 @@
 # Changelog
 
+## [v0.25.4] - 2027-01-01
+
+### Added
+
+- `PATCH /api/v1/admin/platform-stack/incidents/read` lets admins mark
+  selected or all platform stack incidents as read, including suppressed
+  incidents. Admins share the read status. User sessions are unaffected.
+- The Alertmanager webhook accepts `VTAFarmCPUThrottled` alerts as
+  `cpu_throttled` incidents. For these incidents, `usage_percent` reports
+  the percentage of CPU scheduling periods throttled over the last 24 hours.
+
 ## [v0.25.3] - 2026-12-29
 
 ### Fixed
