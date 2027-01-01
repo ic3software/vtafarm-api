@@ -56,7 +56,6 @@ backupCleanup:
   retentionDays: 30
   dryRun: true
   suspend: false
-  maxDeletions: 10
   backupJob: longhorn-daily-backup
 
 vault:
