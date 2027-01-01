@@ -417,10 +417,18 @@ func (h *SetupHandler) MarkSessionIncidentRead(c *gin.Context) {
 }
 
 func (h *SetupHandler) MarkSessionIncidentsRead(c *gin.Context) {
-	session := h.userSession(c)
-	if session == nil {
-		return
+	if session := h.userSession(c); session != nil {
+		h.markIncidentsRead(c, h.db.Where("setup_session_id = ? AND suppressed = FALSE", session.ID))
 	}
+}
+
+func (h *SetupHandler) MarkPlatformStackIncidentsRead(c *gin.Context) {
+	if session := h.platformSession(c); session != nil {
+		h.markIncidentsRead(c, h.db.Where("setup_session_id = ?", session.ID))
+	}
+}
+
+func (h *SetupHandler) markIncidentsRead(c *gin.Context, query *gorm.DB) {
 	var input struct {
 		IncidentIDs []string `json:"incident_ids"`
 		All         bool     `json:"all"`
@@ -452,8 +460,7 @@ func (h *SetupHandler) MarkSessionIncidentsRead(c *gin.Context) {
 		}
 	}
 	now := time.Now().UTC()
-	query := h.db.WithContext(c.Request.Context()).Model(&model.Incident{}).
-		Where("setup_session_id = ? AND suppressed = FALSE AND read_at IS NULL", session.ID)
+	query = query.WithContext(c.Request.Context()).Model(&model.Incident{}).Where("read_at IS NULL")
 	if !input.All {
 		query = query.Where("public_id IN ?", input.IncidentIDs)
 	}

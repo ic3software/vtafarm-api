@@ -313,6 +313,7 @@ func Setup(
 		// a domains row for our own zone.
 		adminAuth.POST("/admin/platform-stack", workflow("platform_stack_create", true), sh.CreatePlatformStack)
 		adminAuth.GET("/admin/platform-stack", sh.GetPlatformStack)
+		adminAuth.PATCH("/admin/platform-stack/incidents/read", sh.MarkPlatformStackIncidentsRead)
 		adminAuth.GET("/admin/platform-stack/trust-registry", sh.AdminGetTrustRegistry)
 		adminAuth.POST("/admin/platform-stack/trust-registry", workflow("trust_registry", true), sh.AdminEnableTrustRegistry)
 		adminAuth.GET("/admin/platform-stack/config", sh.AdminGetPlatformStackConfigs)

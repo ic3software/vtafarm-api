@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/ic3software/vtafarm-api/internal/middleware"
 	"github.com/ic3software/vtafarm-api/internal/model"
@@ -241,5 +242,69 @@ func TestAlertmanagerWebhookLifecycleAndUserIncidentAPI(t *testing.T) {
 	w = request(http.MethodPatch, "/setup/alert-session/incidents/"+incidentID, `{"read":true}`, "")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"read_at"`) {
 		t.Fatalf("mark read = %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestMarkPlatformStackIncidentsRead(t *testing.T) {
+	db := testutil.Postgres(t)
+	h := &SetupHandler{db: db}
+	userSession := testutil.SetupSession(t, db, model.ModeFullStack)
+	router := gin.New()
+	router.PATCH("/admin/platform-stack/incidents/read", h.MarkPlatformStackIncidentsRead)
+	mark := func(body string, wantStatus, wantUpdated int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPatch, "/admin/platform-stack/incidents/read", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(w, req)
+		if w.Code != wantStatus || (wantStatus == http.StatusOK && w.Body.String() != fmt.Sprintf(`{"updated":%d}`, wantUpdated)) {
+			t.Fatalf("mark %s = %d %s, want %d with %d updates", body, w.Code, w.Body.String(), wantStatus, wantUpdated)
+		}
+	}
+	mark(`{"all":true}`, http.StatusNotFound, 0)
+
+	owner, err := h.systemAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stack := runningProvider()
+	domain := model.Domain{UserID: owner.ID, Domain: stack.Domain, Kind: model.DomainKindPlatform}
+	if err := db.Create(&domain).Error; err != nil {
+		t.Fatal(err)
+	}
+	stack.UserID, stack.DomainID, stack.DomainType, stack.VtaName = owner.ID, &domain.ID, model.DomainPlatform, "platform"
+	if err := db.Create(stack).Error; err != nil {
+		t.Fatal(err)
+	}
+	createIncident := func(sessionID uint, suppressed bool) string {
+		t.Helper()
+		id := uuid.NewString()
+		incident := model.Incident{
+			PublicID: id, SetupSessionID: sessionID, Fingerprint: id, Suppressed: suppressed,
+			Severity: "warning", Status: model.IncidentFiring, StartedAt: time.Now(), LastSeenAt: time.Now(),
+			LabelsJSON: "{}", AnnotationsJSON: "{}",
+		}
+		if err := db.Create(&incident).Error; err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	userID := createIncident(userSession.ID, false)
+	first := createIncident(stack.ID, false)
+	second := createIncident(stack.ID, true)
+	createIncident(stack.ID, false)
+
+	mark(`{}`, http.StatusBadRequest, 0)
+	mark(fmt.Sprintf(`{"incident_ids":[%q]}`, first), http.StatusOK, 1)
+	mark(fmt.Sprintf(`{"incident_ids":[%q,%q,%q]}`, first, second, userID), http.StatusOK, 1)
+	mark(`{"all":true}`, http.StatusOK, 1)
+	mark(`{"all":true}`, http.StatusOK, 0)
+
+	var unread []string
+	if err := db.Model(&model.Incident{}).Where("read_at IS NULL").Pluck("public_id", &unread).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(unread) != 1 || unread[0] != userID {
+		t.Fatalf("unread = %v, want only user incident %s", unread, userID)
 	}
 }
