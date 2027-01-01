@@ -66,7 +66,7 @@ func TestDevDefaults(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := policy{job: "longhorn-daily-backup", prefix: "fpp-user", days: 30, limit: 10, dryRun: true}
+		want := policy{job: "longhorn-daily-backup", prefix: "fpp-user", days: 30, dryRun: true}
 		if !cfg.enabled || cfg.suspend || cfg.policy != want {
 			t.Fatal("expected enabled dry run with default policy")
 		}
@@ -98,7 +98,6 @@ func TestDevOverrides(t *testing.T) {
 		"LONGHORN_BACKUP_CLEANUP_SCHEDULE":       "15 */6 * * *",
 		"LONGHORN_BACKUP_CLEANUP_DRY_RUN":        "false",
 		"LONGHORN_BACKUP_CLEANUP_RETENTION_DAYS": "45",
-		"LONGHORN_BACKUP_CLEANUP_MAX_DELETIONS":  "2",
 		"LONGHORN_BACKUP_CLEANUP_JOB":            "dev-daily",
 		"K8S_NAMESPACE_PREFIX":                   "test-user",
 	}
@@ -106,7 +105,7 @@ func TestDevOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.enabled || !cfg.suspend || cfg.policy != (policy{job: "dev-daily", prefix: "test-user", days: 45, limit: 2}) {
+	if cfg.enabled || !cfg.suspend || cfg.policy != (policy{job: "dev-daily", prefix: "test-user", days: 45}) {
 		t.Fatal("cleanup overrides ignored")
 	}
 	if got := cfg.schedule.Next(now.Add(time.Hour)); !got.Equal(now.Add(6*time.Hour + 15*time.Minute)) {
@@ -117,7 +116,7 @@ func TestDevOverrides(t *testing.T) {
 func TestDevInvalidSettings(t *testing.T) {
 	for key, value := range map[string]string{
 		"ENABLED": "yes", "DRY_RUN": "flase", "SUSPEND": "0", "RETENTION_DAYS": "0",
-		"MAX_DELETIONS": "-1", "JOB": "", "SCHEDULE": "0 4 31 2 *",
+		"JOB": "", "SCHEDULE": "0 4 31 2 *",
 	} {
 		env := testEnv{"LONGHORN_BACKUP_CLEANUP_" + key: value}
 		if _, err := readDevConfig(env.lookup); err == nil {

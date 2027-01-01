@@ -66,10 +66,6 @@ func readDevConfig(lookup func(string) (string, bool)) (devConfig, error) {
 	if err != nil || cfg.days < 1 {
 		return cfg, fmt.Errorf("%sRETENTION_DAYS must be a positive integer", prefix)
 	}
-	cfg.limit, err = strconv.Atoi(get(prefix+"MAX_DELETIONS", "10"))
-	if err != nil || cfg.limit < 1 {
-		return cfg, fmt.Errorf("%sMAX_DELETIONS must be a positive integer", prefix)
-	}
 	spec := get(prefix+"SCHEDULE", "0 4 * * *")
 	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 	cfg.schedule, err = parser.Parse("CRON_TZ=UTC " + spec)
@@ -91,8 +87,8 @@ func runDev() {
 		log.Printf("Dev backup cleanup inactive (enabled=%t suspend=%t)", cfg.enabled, cfg.suspend)
 		return
 	}
-	log.Printf("Dev backup cleanup context=%s dryRun=%t retentionDays=%d maxDeletions=%d",
-		devContext, cfg.dryRun, cfg.days, cfg.limit)
+	log.Printf("Dev backup cleanup context=%s dryRun=%t retentionDays=%d",
+		devContext, cfg.dryRun, cfg.days)
 	for {
 		c, err := devClient()
 		if err == nil {

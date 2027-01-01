@@ -56,7 +56,6 @@ spec:
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      # Retrying after a partial run could exceed the per-run deletion limit.
       backoffLimit: 0
       activeDeadlineSeconds: 1800
       template:
@@ -77,8 +76,6 @@ spec:
                   value: {{ $cfg.dryRun | quote }}
                 - name: RETENTION_DAYS
                   value: {{ $cfg.retentionDays | quote }}
-                - name: MAX_DELETIONS
-                  value: {{ $cfg.maxDeletions | quote }}
                 - name: TENANT_PREFIX
                   value: {{ .Values.k8s.namespacePrefix | quote }}
                 - name: BACKUP_JOB

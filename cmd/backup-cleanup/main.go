@@ -152,7 +152,7 @@ var tenantPVC = regexp.MustCompile(`^(vta-data-[0-9]+|fs-[0-9]+-(vta|mediator|di
 
 type policy struct {
 	job, prefix string
-	days, limit int
+	days        int
 	dryRun      bool
 }
 
@@ -185,7 +185,7 @@ func (p policy) classify(b backupVolume, inv inventory) string {
 	return "candidate"
 }
 
-func (p policy) decide(b backupVolume, inv inventory, now time.Time, deleted int) (string, map[string]any) {
+func (p policy) decide(b backupVolume, inv inventory, now time.Time) (string, map[string]any) {
 	if b.Metadata.DeletionTimestamp != "" {
 		return "deleting", nil
 	}
@@ -204,9 +204,6 @@ func (p policy) decide(b backupVolume, inv inventory, now time.Time, deleted int
 	if now.Before(since.UTC().AddDate(0, 0, p.days)) {
 		return "retain", nil
 	}
-	if deleted >= p.limit {
-		return "defer", nil
-	}
 	return "delete", nil
 }
 
@@ -221,7 +218,7 @@ func (c *client) deleteIfUnchanged(b backupVolume, p policy, now time.Time) erro
 	if err != nil {
 		return err
 	}
-	action, _ := p.decide(current, inv, now, 0)
+	action, _ := p.decide(current, inv, now)
 	if current.Metadata.UID != m.UID || current.Metadata.ResourceVersion != m.ResourceVersion || action != "delete" {
 		return fmt.Errorf("inventory changed before deletion of %s", m.Name)
 	}
@@ -231,8 +228,8 @@ func (c *client) deleteIfUnchanged(b backupVolume, p policy, now time.Time) erro
 }
 
 func (c *client) run(p policy, now time.Time, out io.Writer) error {
-	if p.days < 1 || p.limit < 1 || p.job == "" || p.prefix == "" {
-		return errors.New("expected backup job, tenant prefix and positive retention and deletion limits")
+	if p.days < 1 || p.job == "" || p.prefix == "" {
+		return errors.New("expected backup job, tenant prefix and positive retention days")
 	}
 	inv, err := c.inventory(now)
 	if err != nil {
@@ -252,7 +249,7 @@ func (c *client) run(p policy, now time.Time, out io.Writer) error {
 		if m.Name == "" || m.UID == "" || m.ResourceVersion == "" {
 			return errors.New("missing backup identity")
 		}
-		action, changes := p.decide(b, inv, now, counts["delete"])
+		action, changes := p.decide(b, inv, now)
 		if !p.dryRun {
 			switch {
 			case changes != nil:
@@ -290,9 +287,6 @@ func main() {
 	p := policy{job: os.Getenv("BACKUP_JOB"), prefix: os.Getenv("TENANT_PREFIX"), dryRun: os.Getenv("DRY_RUN") != "false"}
 	var err error
 	if p.days, err = strconv.Atoi(os.Getenv("RETENTION_DAYS")); err != nil {
-		log.Fatal(err)
-	}
-	if p.limit, err = strconv.Atoi(os.Getenv("MAX_DELETIONS")); err != nil {
 		log.Fatal(err)
 	}
 	cfg, err := rest.InClusterConfig()
