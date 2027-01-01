@@ -102,6 +102,38 @@ components:
       bearerFormat: opaque
       description: Shared token mounted into Alertmanager and the API from separate Kubernetes Secrets.
 
+  requestBodies:
+    MarkIncidentsRead:
+      required: true
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - type: object
+                additionalProperties: false
+                required: [incident_ids]
+                properties:
+                  incident_ids:
+                    type: array
+                    minItems: 1
+                    maxItems: 100
+                    items: {type: string, format: uuid}
+              - type: object
+                additionalProperties: false
+                required: [all]
+                properties:
+                  all: {const: true}
+  responses:
+    IncidentsMarkedRead:
+      description: Number of previously unread incidents marked read.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [updated]
+            properties: {updated: {type: integer, minimum: 0}}
+
   schemas:
     Incident:
       type: object
@@ -6502,36 +6534,9 @@ paths:
       security: [{CookieAuthUser: []}]
       parameters:
         - {name: id, in: path, required: true, schema: {type: string}}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              oneOf:
-                - type: object
-                  additionalProperties: false
-                  required: [incident_ids]
-                  properties:
-                    incident_ids:
-                      type: array
-                      minItems: 1
-                      maxItems: 100
-                      items: {type: string, format: uuid}
-                - type: object
-                  additionalProperties: false
-                  required: [all]
-                  properties:
-                    all: {const: true}
+      requestBody: {$ref: '#/components/requestBodies/MarkIncidentsRead'}
       responses:
-        '200':
-          description: Number of previously unread incidents marked read.
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                required: [updated]
-                properties: {updated: {type: integer, minimum: 0}}
+        '200': {$ref: '#/components/responses/IncidentsMarkedRead'}
         '400': {description: Invalid or ambiguous selection.}
         '401': {description: Missing or invalid user cookie.}
         '404': {description: Session not found or belongs to another user.}
@@ -6582,6 +6587,19 @@ paths:
         '404': {description: Session or incident not found.}
         '410': {description: Incident is outside the user's log-retention window.}
         '503': {description: Retained logging is not configured.}
+
+  /api/v1/admin/platform-stack/incidents/read:
+    patch:
+      summary: Mark selected or all platform stack incidents read
+      description: Includes suppressed incidents. Read state is shared by administrators and never affects user sessions.
+      tags: [Admin]
+      security: [{CookieAuthAdmin: []}]
+      requestBody: {$ref: '#/components/requestBodies/MarkIncidentsRead'}
+      responses:
+        '200': {$ref: '#/components/responses/IncidentsMarkedRead'}
+        '400': {description: Invalid or ambiguous selection.}
+        '401': {description: Missing or invalid admin cookie.}
+        '404': {description: Platform stack not found.}
 
   /api/v1/admin/incidents:
     get:
